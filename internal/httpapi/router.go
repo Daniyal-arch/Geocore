@@ -68,6 +68,18 @@ type getFeedOutput struct {
 	Body store.Snapshot
 }
 
+type getRoutesInput struct {
+	Source string `path:"source" doc:"Feed identifier. Only feeds with line geometry have routes — currently submarine_cables." example:"submarine_cables"`
+}
+
+type getRoutesOutput struct {
+	Body struct {
+		Source string       `json:"source"`
+		Count  int          `json:"count" doc:"Routes returned"`
+		Routes []feed.Route `json:"routes"`
+	}
+}
+
 type getTrailsInput struct {
 	Source string `path:"source" doc:"Feed identifier. Only moving feeds have trails — currently adsb_military and satellites." example:"adsb_military"`
 }
@@ -157,6 +169,31 @@ func New(s *store.Store, intervals map[string]time.Duration) http.Handler {
 			})
 		}
 		out.Body.Total = len(out.Body.Feeds)
+		return out, nil
+	})
+
+	// -- routes --------------------------------------------------------------
+	huma.Register(api, huma.Operation{
+		OperationID: "get-routes",
+		Method:      http.MethodGet,
+		Path:        "/feeds/{source}/routes",
+		Summary:     "Line geometry for a feed",
+		Description: "Routes are things whose SHAPE is the information — a " +
+			"submarine cable, a border, a shipping lane — which a point cannot " +
+			"carry. Each route holds a list of separate segments rather than one " +
+			"path: a cable crossing the antimeridian arrives pre-split, and " +
+			"joining the pieces would draw a line back across the planet. " +
+			"Feeds with no line geometry return an empty list.",
+		Tags: []string{"Feeds"},
+	}, func(ctx context.Context, in *getRoutesInput) (*getRoutesOutput, error) {
+		if _, ok := s.Get(in.Source); !ok {
+			return nil, huma.Error404NotFound("unknown feed: " + in.Source)
+		}
+		routes := s.Routes(in.Source)
+		out := &getRoutesOutput{}
+		out.Body.Source = in.Source
+		out.Body.Routes = routes
+		out.Body.Count = len(routes)
 		return out, nil
 	})
 
