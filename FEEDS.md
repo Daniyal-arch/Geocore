@@ -9,7 +9,7 @@ Update the checkbox when a feed lands. See [KEYS.md](KEYS.md) for credentials.
 ```
 96  distinct sources found
 15  done          ███████████████░░░░░░░░░░░░░  16%  9,174 live points
- 6  verified, ready to code
+ 5  verified, ready to code
 75  blocked or out of scope — every one with a reason below
 ```
 
@@ -26,7 +26,7 @@ silent runtime failures.
 | Feed id | Source | Interval | Live count | Notes |
 |---|---|---|---|---|
 | `power_plants` | WRI Global Power Plant DB | 24 h | 3,245 | 12 MB CSV; filtered ≥500 MW **+ all nuclear** from 34,936 |
-| `cable_landings` | TeleGeography | 24 h | 1,925 | routes are LineStrings and are not included |
+| `submarine_cables` | TeleGeography | 24 h | 1,925 + 728 routes | 14,205 route vertices; 306 cables pre-split at the antimeridian |
 | `gvp_volcanoes` | Smithsonian GVP (WFS) | 24 h | 1,214 | catalogue, not a live feed; `Last_Eruption_Year` is negative for BC |
 | `airports` | OurAirports | 24 h | 1,173 | `large_airport` only, from 86,042 |
 | `nifc_wildfires` | NIFC / WFIGS | 10 min | 416 | acreage + containment; separates wildfire from prescribed burn |
@@ -145,14 +145,13 @@ Polling faster wastes their capacity and gets you blocked.
 Every one of the 96 sources is in exactly one of the states below. Where a source
 is not built, the reason is specific and checkable rather than "later".
 
-### Verified endpoints, ready to code — 6
+### Verified endpoints, ready to code — 5
 
 Hit with a real request; status, size and field names recorded in
 [memory/DATA.md](memory/DATA.md). Go straight to code.
 
 | Source | Blocker |
 |---|---|
-| Submarine cable **routes** | LineStrings — `Point` cannot hold a route |
 | GBFS bikeshare | Two-stage crawl over hundreds of city endpoints; needs a concurrency budget |
 | NOAA SWPC Kp index | A global scalar with no location; needs a non-map model |
 | GVP weekly activity (RSS) | Would need name→`vnum` matching, the exact fragile join `usgs_volcano_alerts` was built to avoid |

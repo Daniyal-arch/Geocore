@@ -35,10 +35,18 @@ Started 2026-09-02. Last updated **2026-09-05**.
 
 | Feed | Count | Notes |
 |---|---|---|
-| `cable_landings` | 1,925 | Routes are LineStrings and are NOT included |
+| `submarine_cables` | 1,925 pts + 728 routes | 1,940 segments, 14,205 vertices |
 | `gvp_volcanoes` | 1,214 | Also builds the `vnum` → position index |
 | `power_plants` | ~3,300 | **Filtered ≥500 MW + all nuclear** from 34,936 |
 | `airports` | 1,173 | **large_airport only** from 86,042 |
+
+## Line geometry — done 2026-09-05
+
+`Route` + the optional `Router` interface now carry shapes that `Point` cannot.
+**306 of the 728 cables arrive as more than one segment** — TeleGeography
+pre-splits at the antimeridian — so segments are stored and drawn separately.
+Joining them would draw a line across the planet 306 times. Served at
+`GET /feeds/{source}/routes` (638 KB), fetched once by the client.
 
 ## Verified endpoints, not yet built
 
@@ -47,7 +55,6 @@ straight to code.**
 
 | Source | Status | Size | Why not built |
 |---|---|---|---|
-| Submarine cable routes | 200 | 744 KB | LineStrings. `Point` cannot hold a route |
 | GBFS bikeshare index | 200 | 219 KB | Two-stage crawl over hundreds of city endpoints; needs a concurrency budget first |
 | NOAA SWPC Kp | 200 | 4.6 KB | Global scalar, no location. Needs a non-map model |
 | GVP weekly activity | 200 | 36 KB | RSS; would need name→`vnum` matching, which is exactly the fragile join `usgs_volcano_alerts` avoids |
