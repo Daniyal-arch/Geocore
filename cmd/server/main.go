@@ -51,6 +51,11 @@ func main() {
 	reg.Add(feed.NewEMSC())       // earthquakes, 5 min        (Euro-Med; complements USGS)
 	reg.Add(feed.NewVolcanoes())  // volcano catalogue, 24 h   (Smithsonian GVP, 1,214)
 
+	// Round 3 — keyless, verified 2026-09-05.
+	reg.Add(feed.NewWildfires())     // US wildfire incidents, 10 min (NIFC/WFIGS)
+	reg.Add(feed.NewVolcanoAlerts()) // elevated volcanoes, 15 min    (joins GVP by vnum)
+	reg.Add(feed.NewCableLandings()) // cable landing points, 24 h    (TeleGeography)
+
 	poller := feed.NewPoller(reg, st, log)
 
 	// --- shutdown plumbing ---------------------------------------------------

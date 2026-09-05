@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -23,6 +24,34 @@ const volcanoURL = "https://webservices.volcano.si.edu/geoserver/GVP-VOTW/ows" +
 	"?service=WFS&version=2.0.0&request=GetFeature" +
 	"&typeName=GVP-VOTW:Smithsonian_VOTW_Holocene_Volcanoes" +
 	"&outputFormat=application/json"
+
+// The GVP number -> position index, shared with the USGS alert feed.
+//
+// WHY THIS EXISTS: the USGS elevated-volcano API reports which volcanoes are on
+// alert and at what colour code, but carries NO COORDINATES. What it does carry
+// is `vnum`, the Smithsonian volcano number — the same identifier this feed uses
+// to build its point IDs. So the alert feed joins onto this index to find out
+// where its volcanoes actually are.
+//
+// That join only works because both sides key on a stable, published identifier
+// rather than on a name. "Great Sitkin" matches; "Great Sitkin Volcano" and
+// "Mt. Great Sitkin" would not.
+var (
+	gvpMu    sync.RWMutex
+	gvpIndex map[string][2]float64 // vnum -> {lat, lon}
+)
+
+func putGVPIndex(m map[string][2]float64) {
+	gvpMu.Lock()
+	gvpIndex = m
+	gvpMu.Unlock()
+}
+
+func getGVPIndex() map[string][2]float64 {
+	gvpMu.RLock()
+	defer gvpMu.RUnlock()
+	return gvpIndex
+}
 
 type Volcanoes struct {
 	client *http.Client
@@ -90,32 +119,42 @@ func (v *Volcanoes) Fetch(ctx context.Context) ([]Point, error) {
 
 	now := time.Now().UTC()
 	points := make([]Point, 0, len(out.Features))
+	index := make(map[string][2]float64, len(out.Features))
 
 	for _, f := range out.Features {
 		if len(f.Geometry.Coordinates) < 2 {
 			continue
 		}
+		lat, lon := f.Geometry.Coordinates[1], f.Geometry.Coordinates[0]
+		index[strconv.Itoa(f.Properties.Number)] = [2]float64{lat, lon}
 
 		props := map[string]any{
 			"type":    f.Properties.Type,
 			"country": f.Properties.Country,
 			"region":  f.Properties.Region,
 		}
+		// EMITTED EVEN WHEN UNKNOWN, AS AN EXPLICIT null.
+		// 367 of the 1,214 volcanoes (30%) have no recorded last-eruption year.
+		// Omitting the key made "we do not know" and "it has never erupted"
+		// byte-identical, which a person reading a tooltip can shrug off and a
+		// consumer joining on this field cannot.
+		//
 		// Last_Eruption_Year is NEGATIVE FOR BC. West Eifel comes back as -8300,
-		// meaning 8300 BC, not "year minus 8300". Rendering it raw would print
-		// "-8300" next to a volcano; formatting it says something true.
+		// meaning 8300 BC, not "year minus 8300".
 		if y := int(f.Properties.LastYear); y != 0 {
 			if y < 0 {
 				props["last_eruption"] = strconv.Itoa(-y) + " BC"
 			} else {
 				props["last_eruption"] = strconv.Itoa(y)
 			}
+		} else {
+			props["last_eruption"] = nil
 		}
 
 		points = append(points, Point{
 			ID:    "gvp-" + strconv.Itoa(f.Properties.Number),
-			Lat:   f.Geometry.Coordinates[1],
-			Lon:   f.Geometry.Coordinates[0],
+			Lat:   lat,
+			Lon:   lon,
 			Label: f.Properties.Name,
 			// A catalogue has no per-feature timestamp. Stamping the poll time
 			// is honest: it says when we learned this, not when it happened.
@@ -123,6 +162,8 @@ func (v *Volcanoes) Fetch(ctx context.Context) ([]Point, error) {
 			Props: props,
 		})
 	}
+
+	putGVPIndex(index)
 
 	return points, nil
 }
