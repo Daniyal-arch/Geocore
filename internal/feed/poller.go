@@ -1,0 +1,176 @@
+package feed
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"time"
+)
+
+// Store is what the poller needs from a store — nothing more.
+//
+// GO CONCEPT: accept interfaces, return structs
+// Defining this HERE rather than importing the store package breaks an import
+// cycle: store already imports feed (for Point), so feed importing store would
+// be circular and Go refuses to compile it.
+//
+// Because Go interfaces are implicit, *store.Store satisfies this automatically
+// without knowing it exists. The dependency now points one way only:
+//
+//	store -> feed        (store uses feed.Point)
+//	feed  -> (nothing)   (feed defines what it needs)
+//
+// This is the standard Go answer to a cycle, and it also makes the poller
+// trivially testable with a fake store.
+type Store interface {
+	Set(source string, points []Point)
+	SetErr(source string, err error)
+}
+
+// Poller runs every source on its own schedule, forever, in the background.
+//
+// GO CONCEPT: goroutines
+// `go f()` runs f concurrently. A goroutine costs ~2 KB of stack and is scheduled
+// by the Go runtime across OS threads. Running 30 pollers is completely routine —
+// this is the concurrency model that makes Go a good fit for fan-out polling.
+type Poller struct {
+	registry *Registry
+	store    Store
+	log      *slog.Logger
+}
+
+func NewPoller(r *Registry, s Store, log *slog.Logger) *Poller {
+	return &Poller{registry: r, store: s, log: log}
+}
+
+// Run starts one goroutine per source and blocks until ctx is cancelled.
+//
+// GO CONCEPT: WaitGroup
+// A counter for "work still in flight". Add(1) before starting, Done() when
+// finished, Wait() blocks until the count hits zero. It is how you shut down
+// cleanly instead of killing goroutines mid-request.
+func (p *Poller) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+
+	for _, src := range p.registry.All() {
+		wg.Add(1)
+
+		// GO CONCEPT: the loop variable trap (and why it is gone)
+		// Before Go 1.22, `src` was ONE variable reused each iteration, so every
+		// goroutine saw the last source. The classic fix was `src := src`.
+		// Go 1.22+ gives each iteration its own variable, so this is now safe.
+		// You will still see `src := src` in older code and tutorials.
+		go func() {
+			defer wg.Done()
+			p.runOne(ctx, src)
+		}()
+	}
+
+	wg.Wait()
+}
+
+// runOne polls a single source until the context is cancelled.
+func (p *Poller) runOne(ctx context.Context, src Source) {
+	log := p.log.With("source", src.Name())
+
+	// Poll immediately on start rather than waiting a full interval — otherwise
+	// the map is empty for the first 5 minutes after boot.
+	p.pollOnce(ctx, src, log)
+
+	// GO CONCEPT: Ticker
+	// Delivers the time on a channel at a fixed interval. Stop() must be deferred
+	// or the underlying timer leaks.
+	ticker := time.NewTicker(src.Interval())
+	defer ticker.Stop()
+
+	for {
+		// GO CONCEPT: select
+		// Waits on several channel operations and proceeds with whichever is
+		// ready first. This is the idiomatic shutdown pattern: race the work
+		// against ctx.Done() so cancellation is never ignored.
+		select {
+		case <-ctx.Done():
+			log.Info("poller stopped")
+			return
+		case <-ticker.C:
+			p.pollOnce(ctx, src, log)
+		}
+	}
+}
+
+// How hard one poll tries before recording a failure.
+//
+// WHY RETRY, AND WHY IT MATTERS MOST FOR THE SLOWEST FEEDS
+// Upstreams blip. We have logged "unexpected EOF" and "TLS handshake timeout"
+// from hosts that answer curl fine seconds later — a dropped connection, not a
+// bad request. What that blip COSTS depends entirely on the poll interval: a
+// 10-second feed heals itself on the next tick and nobody notices, but the
+// launch schedule polls hourly, so one dropped connection left it empty for a
+// full hour. It presented as a permanently dead layer, and it was really a
+// single lost TCP connection with nothing to catch it.
+//
+// Three attempts over ~9 s turns that hour of emptiness into a hiccup, and costs
+// nothing on the feeds that already work.
+const (
+	fetchAttempts = 3
+	retryBackoff  = 3 * time.Second
+)
+
+// pollOnce does one fetch and records the outcome.
+func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) {
+	// Give each fetch its own deadline. Without this, one slow upstream stalls
+	// that feed's loop indefinitely — the ticker keeps firing but the goroutine
+	// is stuck inside Fetch.
+	// A per-source deadline. The CONTEXT deadline is what actually governs —
+	// it overrides any timeout set on the http.Client, so a client configured
+	// for 60 s still dies at 30 s if the context says so. That mismatch is
+	// exactly what made GDACS look permanently broken.
+	timeout := 30 * time.Second
+	if t, ok := src.(Timeouter); ok {
+		timeout = t.Timeout()
+	}
+	start := time.Now()
+
+	var points []Point
+	var err error
+
+	for attempt := 1; attempt <= fetchAttempts; attempt++ {
+		if attempt > 1 {
+			// Back off between tries, but never sleep through a shutdown.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Duration(attempt-1) * retryBackoff):
+			}
+		}
+
+		// A FRESH CONTEXT PER ATTEMPT. Reusing one would give the second try
+		// whatever was left of the first try's deadline, which after a timeout
+		// is nothing — the retry would fail instantly and look like a real
+		// upstream failure.
+		fetchCtx, cancel := context.WithTimeout(ctx, timeout)
+		points, err = src.Fetch(fetchCtx)
+		cancel() // called here, NOT deferred: a defer inside a loop leaks timers
+
+		if err == nil {
+			break
+		}
+		// Shutting down is not an upstream failure; leave quietly.
+		if ctx.Err() != nil {
+			return
+		}
+		log.Debug("fetch attempt failed", "attempt", attempt, "err", err)
+	}
+
+	elapsed := time.Since(start)
+
+	if err != nil {
+		// One feed failing must never take down the others. Record and carry on.
+		log.Warn("fetch failed", "err", err, "took", elapsed, "attempts", fetchAttempts)
+		p.store.SetErr(src.Name(), err)
+		return
+	}
+
+	p.store.Set(src.Name(), points)
+	log.Info("fetched", "points", len(points), "took", elapsed)
+}
