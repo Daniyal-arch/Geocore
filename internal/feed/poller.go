@@ -52,7 +52,7 @@ func NewPoller(r *Registry, s Store, log *slog.Logger) *Poller {
 func (p *Poller) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 
-	for _, src := range p.registry.All() {
+	for i, src := range p.registry.All() {
 		wg.Add(1)
 
 		// GO CONCEPT: the loop variable trap (and why it is gone)
@@ -62,7 +62,7 @@ func (p *Poller) Run(ctx context.Context) {
 		// You will still see `src := src` in older code and tutorials.
 		go func() {
 			defer wg.Done()
-			p.runOne(ctx, src)
+			p.runOne(ctx, src, i)
 		}()
 	}
 
@@ -70,10 +70,30 @@ func (p *Poller) Run(ctx context.Context) {
 }
 
 // runOne polls a single source until the context is cancelled.
-func (p *Poller) runOne(ctx context.Context, src Source) {
+//
+// index is the source's position in the registry, used only to stagger the very
+// first poll.
+func (p *Poller) runOne(ctx context.Context, src Source, index int) {
 	log := p.log.With("source", src.Name())
 
-	// Poll immediately on start rather than waiting a full interval — otherwise
+	// STAGGER THE FIRST POLL.
+	//
+	// Every source used to fetch the instant the process started. That was fine
+	// with eight small JSON feeds and fell over the moment the registry included
+	// two 12 MB CSV downloads: the whole set contended for the same connection
+	// and half of them — USGS, EMSC, EONET, the wildfire service — blew their
+	// deadlines and reported upstream failures that were entirely self-inflicted.
+	//
+	// Spreading the first poll a couple of seconds apart per source costs a few
+	// seconds of cold start and removes the thundering herd completely. Later
+	// polls spread themselves out naturally, because the intervals differ.
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(time.Duration(index) * initialStagger):
+	}
+
+	// Poll immediately after that rather than waiting a full interval — otherwise
 	// the map is empty for the first 5 minutes after boot.
 	p.pollOnce(ctx, src, log)
 
@@ -114,6 +134,9 @@ func (p *Poller) runOne(ctx context.Context, src Source) {
 const (
 	fetchAttempts = 3
 	retryBackoff  = 3 * time.Second
+
+	// Gap between each source's first fetch at startup. See runOne.
+	initialStagger = 2 * time.Second
 )
 
 // pollOnce does one fetch and records the outcome.
