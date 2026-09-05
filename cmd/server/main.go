@@ -55,6 +55,15 @@ func main() {
 	reg.Add(feed.NewWildfires())     // US wildfire incidents, 10 min (NIFC/WFIGS)
 	reg.Add(feed.NewVolcanoAlerts()) // elevated volcanoes, 15 min    (joins GVP by vnum)
 	reg.Add(feed.NewCableLandings()) // cable landing points, 24 h    (TeleGeography)
+	reg.Add(feed.NewPowerPlants())   // power plants, 24 h            (WRI, >=500 MW + all nuclear)
+	reg.Add(feed.NewAirports())      // large airports, 24 h          (OurAirports)
+
+	// The API advertises each feed's cadence so clients can stop re-fetching a
+	// 24-hour catalogue every ten seconds.
+	intervals := make(map[string]time.Duration, len(reg.All()))
+	for _, src := range reg.All() {
+		intervals[src.Name()] = src.Interval()
+	}
 
 	poller := feed.NewPoller(reg, st, log)
 
@@ -71,7 +80,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:    addr,
-		Handler: httpapi.New(st),
+		Handler: httpapi.New(st, intervals),
 		// These timeouts are not optional in production. Without them a slow or
 		// malicious client can hold connections open until the server runs out.
 		ReadHeaderTimeout: 10 * time.Second,
