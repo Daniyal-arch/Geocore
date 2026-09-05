@@ -1,0 +1,120 @@
+// Package store holds the most recent points for every feed, in memory.
+//
+// THIS IS THE WHOLE LATENCY STRATEGY.
+//
+// A user request never touches an upstream API. Background pollers write here on
+// their own schedule; HTTP handlers read from here and return in microseconds.
+// OpenSky taking 60 seconds to refresh is irrelevant to your response time.
+//
+// That is why the language choice mattered less than the architecture — but Go
+// makes this pattern cheap: the pollers are goroutines costing ~2 KB each.
+package store
+
+import (
+	"sync"
+	"time"
+
+	"geocore/internal/feed"
+)
+
+// Snapshot is one feed's latest state, plus how it went.
+type Snapshot struct {
+	Source    string       `json:"source"`
+	Points    []feed.Point `json:"points"`
+	Count     int          `json:"count"`
+	UpdatedAt time.Time    `json:"updated_at"`
+	// Err is the last error as a string, or empty. Exposing this matters: a feed
+	// that silently returns nothing looks identical to a feed with no events.
+	// Say which it is.
+	Err string `json:"error,omitempty"`
+}
+
+// Store is a concurrent-safe map of source name -> snapshot.
+//
+// GO CONCEPT: zero values and embedding
+// sync.RWMutex is usable at its zero value, so embedding it means Store works
+// with no constructor. But we still provide New() for clarity about the map.
+type Store struct {
+	// GO CONCEPT: RWMutex
+	// A plain Mutex lets one goroutine in at a time. RWMutex allows unlimited
+	// concurrent READERS, blocking only when a writer holds it. This workload is
+	// read-heavy — many HTTP requests, one poller per feed — so RWMutex is right.
+	//
+	// Maps in Go are NOT safe for concurrent use. Two goroutines writing one map
+	// crashes the process outright. This mutex is not optional.
+	mu   sync.RWMutex
+	data map[string]Snapshot
+	// trails is position history per source -> object id. Only feeds listed in
+	// TrailSources populate it; see trails.go for the bounding strategy.
+	trails map[string]trailsFor
+}
+
+func New() *Store {
+	return &Store{
+		data:   make(map[string]Snapshot),
+		trails: make(map[string]trailsFor),
+	}
+}
+
+// Set replaces a feed's snapshot after a successful poll.
+func (s *Store) Set(source string, points []feed.Point) {
+	// Record history BEFORE taking the lock — AppendTrails locks internally, and
+	// Go's sync.Mutex is NOT reentrant. Locking twice from one goroutine
+	// deadlocks the process instantly, with no error. This ordering is load
+	// bearing, not stylistic.
+	s.AppendTrails(source, points)
+
+	s.mu.Lock()         // exclusive: no readers, no other writers
+	defer s.mu.Unlock() // always release, even if something panics below
+
+	s.data[source] = Snapshot{
+		Source:    source,
+		Points:    points,
+		Count:     len(points),
+		UpdatedAt: time.Now().UTC(),
+	}
+}
+
+// SetErr records a failed poll WITHOUT discarding the last good data.
+//
+// A transient upstream blip should not blank the map. Stale-but-labelled beats
+// empty: the user sees the points and a note that the last refresh failed.
+func (s *Store) SetErr(source string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	snap := s.data[source] // zero Snapshot if absent — maps return zero, never panic
+	snap.Source = source
+	snap.Err = err.Error()
+	s.data[source] = snap
+}
+
+// Get returns one snapshot and whether it exists.
+//
+// GO CONCEPT: the comma-ok idiom
+// `v, ok := m[k]` — ok is false when the key is missing. Used everywhere for
+// maps, type assertions and channel receives.
+func (s *Store) Get(source string) (Snapshot, bool) {
+	s.mu.RLock() // shared: many readers at once
+	defer s.mu.RUnlock()
+
+	snap, ok := s.data[source]
+	return snap, ok
+}
+
+// All returns every snapshot.
+//
+// Note it copies into a new map. Returning s.data directly would hand the caller
+// a reference to shared state that other goroutines are still writing to —
+// a data race the mutex would not protect against, because the caller reads it
+// after the lock is released.
+func (s *Store) All() map[string]Snapshot {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	out := make(map[string]Snapshot, len(s.data))
+	for k, v := range s.data {
+		out[k] = v
+	}
+	return out
+}
