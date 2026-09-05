@@ -86,6 +86,24 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [239, 120, 90],
     label: "Volcanoes",
   },
+  nifc_wildfires: {
+    icon: "flame",
+    size: 26,
+    color: [249, 115, 22],
+    label: "Wildfires (US)",
+  },
+  usgs_volcano_alerts: {
+    icon: "mountain",
+    size: 30,
+    color: [248, 113, 113],
+    label: "Volcano alerts",
+  },
+  cable_landings: {
+    icon: "cable",
+    size: 20,
+    color: [125, 211, 252],
+    label: "Cable landings",
+  },
   nasa_eonet: {
     icon: "flame",
     size: 26,
@@ -177,6 +195,28 @@ export function colorFor(
       Math.round(150 - 100 * t),
     ];
   }
+  if (source === "usgs_volcano_alerts") {
+    // USGS aviation colour codes are the actual published severity scale, so
+    // use them literally rather than inventing a palette.
+    switch (String(p.props?.color_code ?? "").toUpperCase()) {
+      case "RED":
+        return [239, 68, 68];
+      case "ORANGE":
+        return [249, 115, 22];
+      case "YELLOW":
+        return [250, 204, 21];
+      case "GREEN":
+        return [132, 204, 22];
+    }
+  }
+  if (source === "nifc_wildfires") {
+    // Containment, not size: a 90%-contained megafire is a different situation
+    // from an uncontained one of the same acreage.
+    const c = Number(p.props?.contained ?? 0);
+    if (c >= 90) return [161, 98, 7];
+    if (c >= 50) return [217, 119, 6];
+    return [249, 115, 22];
+  }
   if (source === "nws_alerts") {
     const sev = String(p.props?.severity ?? "").toLowerCase();
     if (sev === "extreme") return [239, 68, 68];
@@ -244,6 +284,26 @@ export function rangeFor(source: string, p: Point): number {
       if (m >= 3.0) return RANGE.REGIONAL;
       return RANGE.LOCAL;
     }
+
+    case "usgs_volcano_alerts":
+      // A handful at a time, and every one of them is news. Always visible.
+      return RANGE.ALWAYS;
+
+    case "nifc_wildfires": {
+      // Acreage spans five orders of magnitude — a 578,000-acre complex and a
+      // quarter-acre spot fire are both "a wildfire" and only one is visible
+      // from orbit.
+      const a = Number(p.props?.acres ?? 0);
+      if (a >= 100000) return RANGE.ALWAYS;
+      if (a >= 10000) return RANGE.CONTINENTAL;
+      if (a >= 500) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "cable_landings":
+      // Standing infrastructure: context once you are looking somewhere, never
+      // a headline.
+      return RANGE.LOCAL;
 
     case "gvp_volcanoes":
       /**

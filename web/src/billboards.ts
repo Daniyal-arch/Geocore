@@ -27,6 +27,8 @@ import cloudLightningSvg from "./icons/cloud-lightning.svg?raw";
 import dropletsSvg from "./icons/droplets.svg?raw";
 import snowflakeSvg from "./icons/snowflake.svg?raw";
 import windSvg from "./icons/wind.svg?raw";
+import cableSvg from "./icons/cable.svg?raw";
+import zapSvg from "./icons/zap.svg?raw";
 
 const SVGS: Record<string, string> = {
   plane: planeSvg,
@@ -41,6 +43,8 @@ const SVGS: Record<string, string> = {
   droplets: dropletsSvg,
   snowflake: snowflakeSvg,
   wind: windSvg,
+  cable: cableSvg,
+  zap: zapSvg,
 };
 
 /** Every symbol name this module can draw. */
