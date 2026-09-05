@@ -104,6 +104,18 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [125, 211, 252],
     label: "Cable landings",
   },
+  power_plants: {
+    icon: "zap",
+    size: 18,
+    color: [250, 204, 21],
+    label: "Power plants",
+  },
+  airports: {
+    icon: "tower-control",
+    size: 18,
+    color: [148, 163, 184],
+    label: "Airports",
+  },
   nasa_eonet: {
     icon: "flame",
     size: 26,
@@ -209,6 +221,32 @@ export function colorFor(
         return [132, 204, 22];
     }
   }
+  if (source === "power_plants") {
+    // Fuel type is the thing worth reading at a glance, and these are the
+    // conventional cartographic associations rather than an arbitrary ramp.
+    switch (String(p.props?.fuel ?? "").toLowerCase()) {
+      case "nuclear":
+        return [167, 139, 250];
+      case "coal":
+        return [120, 113, 108];
+      case "gas":
+      case "oil":
+      case "petcoke":
+        return [251, 146, 60];
+      case "hydro":
+      case "wave and tidal":
+        return [56, 189, 248];
+      case "solar":
+        return [250, 204, 21];
+      case "wind":
+        return [125, 211, 252];
+      case "geothermal":
+        return [248, 113, 113];
+      case "biomass":
+      case "waste":
+        return [132, 204, 22];
+    }
+  }
   if (source === "nifc_wildfires") {
     // Containment, not size: a 90%-contained megafire is a different situation
     // from an uncontained one of the same acreage.
@@ -300,6 +338,16 @@ export function rangeFor(source: string, p: Point): number {
       return RANGE.LOCAL;
     }
 
+    case "power_plants": {
+      // Nuclear at any size, then by capacity. A 3 GW station is a landmark; a
+      // 500 MW gas peaker is something you notice once you are looking.
+      if (String(p.props?.fuel ?? "").toLowerCase() === "nuclear") return RANGE.REGIONAL;
+      const mw = Number(p.props?.capacity_mw ?? 0);
+      if (mw >= 3000) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "airports":
     case "cable_landings":
       // Standing infrastructure: context once you are looking somewhere, never
       // a headline.
