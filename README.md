@@ -8,20 +8,14 @@ and analysis layer land in the same service later, which is why it is not called
 
 ---
 
-## Install Go first
+## Run it
 
-Not currently installed on this machine.
-
-- **Windows:** download from [go.dev/dl](https://go.dev/dl/) — take the `.msi`, it sets PATH for you.
-- Verify in a **new** terminal: `go version` → should print `go1.23` or newer.
+Needs Go 1.22 or newer ([go.dev/dl](https://go.dev/dl/)); `go version` to check.
 
 ```bash
-cd geocore
-go mod tidy    # downloads chi, writes go.sum
+go mod tidy
 go run ./cmd/server
 ```
-
-Then:
 
 Then open **http://localhost:8080/docs** — interactive API docs, generated from the code.
 
@@ -32,7 +26,19 @@ curl localhost:8080/feeds/adsb_military
 curl 'localhost:8080/feeds/usgs_quakes/bbox?min_lon=-10&min_lat=35&max_lon=30&max_lat=60'
 ```
 
-Every feed polls once at startup, so there is data within seconds.
+Feeds poll once at startup, staggered a couple of seconds apart, so the map fills in
+over roughly the first half-minute. The stagger is deliberate — firing every source at
+once made the large downloads starve the small ones into timeouts.
+
+### The globe
+
+```bash
+cd web
+npm install
+npm run dev          # http://localhost:5173, proxies /api to :8080
+```
+
+Run the Go server first, or the globe loads with no layers.
 
 ---
 

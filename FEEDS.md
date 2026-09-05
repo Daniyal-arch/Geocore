@@ -8,16 +8,16 @@ Update the checkbox when a feed lands. See [KEYS.md](KEYS.md) for credentials.
 
 ```
 96  distinct sources found
-10  done          ██████████░░░░░░░░░░░░░░░░░░  10%  2,481 live points
- 8  phase 1 left
-78  later / deferred
+15  done          ███████████████░░░░░░░░░░░░░  16%  9,174 live points
+ 6  verified, ready to code
+75  blocked or out of scope — every one with a reason below
 ```
 
 Running progress, verified endpoints and schema traps: [memory/DATA.md](memory/DATA.md).
 
 ---
 
-## ✅ Done — 10
+## ✅ Done — 15
 
 All keyless. Each endpoint was hit live and its real payload inspected *before* the
 parser was written — which caught six type surprises that would otherwise have been
@@ -25,7 +25,12 @@ silent runtime failures.
 
 | Feed id | Source | Interval | Live count | Notes |
 |---|---|---|---|---|
+| `power_plants` | WRI Global Power Plant DB | 24 h | 3,245 | 12 MB CSV; filtered ≥500 MW **+ all nuclear** from 34,936 |
+| `cable_landings` | TeleGeography | 24 h | 1,925 | routes are LineStrings and are not included |
 | `gvp_volcanoes` | Smithsonian GVP (WFS) | 24 h | 1,214 | catalogue, not a live feed; `Last_Eruption_Year` is negative for BC |
+| `airports` | OurAirports | 24 h | 1,173 | `large_airport` only, from 86,042 |
+| `nifc_wildfires` | NIFC / WFIGS | 10 min | 416 | acreage + containment; separates wildfire from prescribed burn |
+| `usgs_volcano_alerts` | USGS HANS | 15 min | 5 | **no coordinates** — joined to GVP by `vnum` |
 | `emsc_quakes` | EMSC seismicportal | 5 min | 500 | depth is **already negative** in `coordinates[2]`, unlike USGS |
 | `nasa_eonet` | NASA EONET v3 | 30 min | 200 | mixes Point and Polygon geometries |
 | `usgs_quakes` | USGS all-day GeoJSON | 5 min | 196 | |
@@ -131,3 +136,52 @@ Nothing else changes — `Source` is an interface, so the poller and API pick it
 
 **Respect the upstream interval.** adsb.lol is volunteer-funded; FIRMS updates every ~3 h.
 Polling faster wastes their capacity and gets you blocked.
+
+
+---
+
+## Nothing unaccounted for
+
+Every one of the 96 sources is in exactly one of the states below. Where a source
+is not built, the reason is specific and checkable rather than "later".
+
+### Verified endpoints, ready to code — 6
+
+Hit with a real request; status, size and field names recorded in
+[memory/DATA.md](memory/DATA.md). Go straight to code.
+
+| Source | Blocker |
+|---|---|
+| Submarine cable **routes** | LineStrings — `Point` cannot hold a route |
+| GBFS bikeshare | Two-stage crawl over hundreds of city endpoints; needs a concurrency budget |
+| NOAA SWPC Kp index | A global scalar with no location; needs a non-map model |
+| GVP weekly activity (RSS) | Would need name→`vnum` matching, the exact fragile join `usgs_volcano_alerts` was built to avoid |
+| OurAirports medium tier (4,108) | Wants bbox loading, not a bigger global blob |
+| WRI plants under 500 MW (~31,700) | Same |
+
+### Blocked on credentials — 8
+
+Tracked in [KEYS.md](KEYS.md). None are bundled and none can be, in a public repo.
+
+OpenSky (OAuth2 now mandatory) · NASA FIRMS · OpenAQ v3 (**newly 401**) ·
+ReliefWeb (403 without a registered appname) · Cloudflare Radar ·
+AISStream vessels · ACLED · Global Fishing Watch
+
+### Blocked on a dead or changed upstream — 3
+
+Meteoalarm (legacy feed 404 — **EU weather alerts remain uncovered**) ·
+ReliefWeb v1 (410 Gone) · GVP `Eruptions1960` WFS layer (400)
+
+### Out of scope, with the reason — 64
+
+Unchanged from the deferral table above, and these are decisions rather than
+backlog: **paid** (Google Photorealistic 3D Tiles, Shodan) · **ethics gate**
+(CCTV networks — see the boundary in README) · **different transport** (Telegram,
+AISStream WebSocket) · **archive phase, not live** (Sentinel-1/-2, OPERA, EGMS,
+Earth Engine, Resource Watch) · **not geospatial-first** (RIPEstat, abuse.ch,
+CISA KEV, NVD, OpenSanctions, Wikidata) · **markets** (Yahoo Finance, CoinGecko,
+Polymarket, FRED, SEC EDGAR) · **too slow-moving for a live feed** (ACLED, UCDP,
+UNHCR, WHO/ProMED) · **a content product of its own** (119 news RSS feeds, GDELT,
+Google News) · **single-conflict regional** (DeepState Map, Neptun, Tzeva Adom,
+alerts.com.ua) · **niche, non-map** (KiwiSDR, OpenMHZ, Meshtastic, APRS) ·
+**bare sensor readings with no event semantics** (USGS Water, OpenAQ).
