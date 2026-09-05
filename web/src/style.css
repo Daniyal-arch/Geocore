@@ -1,0 +1,178 @@
+/* Dark instrument panel. Near-black rather than pure black so the basemap's
+   own dark greys still separate from the chrome. */
+:root {
+  --bg: #080b0d;
+  --panel: rgba(13, 18, 22, 0.88);
+  --line: rgba(120, 150, 165, 0.16);
+  --ink: #dbe6ec;
+  --muted: #7d919d;
+  --accent: #22d3ee;
+  --warn: #fbbf24;
+  --err: #f87171;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0; padding: 0; height: 100%;
+  background: var(--bg); color: var(--ink);
+  font-family: var(--sans);
+  overflow: hidden;
+}
+
+/* Layer order: globe at the bottom, vignette over it, HUD above both.
+   The star field used to be a hand-drawn canvas behind the globe; Cesium ships
+   a real sky box with star textures, so that layer is gone. */
+#globe-root { position: absolute; inset: 0; z-index: 1; }
+#globe-root canvas { outline: none; display: block; }
+
+/* Cesium injects its own wrapper divs; make them fill the container and drop
+   the widget chrome we did not ask for. */
+.cesium-viewer, .cesium-widget, .cesium-widget canvas { width: 100%; height: 100%; }
+.cesium-viewer-bottom { right: 10px; bottom: 6px; }
+/* Attribution stays visible - CARTO and OSM require it - but sized as chrome
+   rather than as content. */
+.cesium-widget-credits {
+  font-family: var(--mono); font-size: 9px; color: var(--muted);
+  text-shadow: 0 1px 3px #000;
+}
+.cesium-widget-credits a { color: var(--muted); text-decoration: none; }
+.cesium-performance-display { display: none; }
+
+/* Darkens the corners so the globe reads as lit from the centre. Pointer-events
+   off or it would swallow every click meant for the map. */
+#vignette {
+  position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  background: radial-gradient(ellipse at 50% 48%, transparent 42%, rgba(3,5,9,.75) 100%);
+}
+
+/* ---------------------------------------------------------------- header */
+#hud {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 10;
+  display: flex; align-items: center; gap: 20px;
+  padding: 11px 16px;
+  background: linear-gradient(180deg, rgba(8,11,13,.92) 0%, rgba(8,11,13,0) 100%);
+  pointer-events: none;
+}
+.brand { display: flex; align-items: baseline; gap: 9px; }
+.dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+  align-self: center;
+  animation: pulse 2.4s ease-in-out infinite;
+}
+@keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
+@media (prefers-reduced-motion: reduce) { .dot { animation: none } }
+
+.name { font-family: var(--mono); font-weight: 600; font-size: 14px; letter-spacing: .06em; }
+.sub  { font-family: var(--mono); font-size: 10.5px; color: var(--muted); letter-spacing: .13em; text-transform: uppercase; }
+
+.ctrls { display: flex; gap: 6px; pointer-events: auto; }
+.ctrl {
+  font-family: var(--mono); font-size: 10px; letter-spacing: .08em;
+  text-transform: uppercase;
+  padding: 4px 9px; border-radius: 2px;
+  border: 1px solid var(--line);
+  background: rgba(13,18,22,.75); color: var(--accent);
+  cursor: pointer; transition: opacity .15s, color .15s;
+}
+.ctrl:hover { background: rgba(34,211,238,.12); }
+.ctrl.off { color: var(--muted); opacity: .55; }
+.ctrl:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+
+.stats {
+  margin-left: auto;
+  font-family: var(--mono); font-size: 11.5px; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.status {
+  font-family: var(--mono); font-size: 11px; letter-spacing: .04em;
+  padding: 3px 9px; border-radius: 2px; border: 1px solid var(--line);
+  background: rgba(13,18,22,.7);
+}
+.status.ok   { color: var(--accent); }
+.status.warn { color: var(--warn); }
+.status.err  { color: var(--err); border-color: rgba(248,113,113,.4); }
+
+/* ----------------------------------------------------------------- panel */
+#panel {
+  position: absolute; top: 56px; left: 14px; z-index: 10;
+  box-shadow: 0 12px 40px rgba(0,0,0,.5);
+  width: 232px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  backdrop-filter: blur(14px);
+  overflow: hidden;
+}
+.phead, .pfoot {
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: .14em;
+  text-transform: uppercase; color: var(--muted);
+  padding: 9px 12px;
+}
+.phead { border-bottom: 1px solid var(--line); }
+.pfoot { border-top: 1px solid var(--line); font-size: 9px; opacity: .6; }
+
+.legend-row {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  padding: 7px 12px; border: 0; background: transparent;
+  color: var(--ink); cursor: pointer; text-align: left;
+  font-family: var(--sans); font-size: 12.5px;
+  transition: background .12s;
+}
+.legend-row:hover { background: rgba(255,255,255,.045); }
+.legend-row.off { opacity: .34; }
+.legend-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+
+/* The legend draws the actual billboard image, so a broken icon is visible in
+   the panel and not only out on the globe. */
+.chip { width: 22px; height: 22px; flex: none; }
+.legend-row.off .chip { filter: grayscale(1); }
+.lbl { flex: 1; display: flex; flex-direction: column; gap: 1px; }
+/* "n tracked" under a layer name — only appears for feeds with trail history. */
+.tr.down { color: var(--err); }
+.tr {
+  font-family: var(--mono); font-size: 9px; font-style: normal;
+  letter-spacing: .06em; color: var(--accent); opacity: .75;
+}
+.cnt {
+  font-family: var(--mono); font-size: 11px; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------------- tooltip */
+#tooltip {
+  position: absolute; z-index: 20; display: none;
+  pointer-events: none;
+  min-width: 172px; max-width: 288px;
+  padding: 9px 11px;
+  background: rgba(10,14,17,.96);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 26px rgba(0,0,0,.55);
+}
+.ttitle { font-size: 12.5px; font-weight: 600; margin-bottom: 2px; }
+.tkind {
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: .1em;
+  text-transform: uppercase; color: var(--accent); opacity: .8; margin-bottom: 3px;
+}
+.tcoord {
+  font-family: var(--mono); font-size: 10.5px; color: var(--muted);
+  margin-bottom: 7px; padding-bottom: 6px; border-bottom: 1px solid var(--line);
+}
+.trow {
+  display: flex; justify-content: space-between; gap: 14px;
+  font-size: 11px; padding: 1.5px 0;
+}
+.trow span { color: var(--muted); text-transform: capitalize; }
+.trow b { font-family: var(--mono); font-weight: 500; font-size: 10.5px; }
+
+@media (max-width: 640px) {
+  #panel { width: 190px; top: 50px; left: 8px; }
+  .stats { display: none; }
+}
+

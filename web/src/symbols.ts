@@ -1,0 +1,296 @@
+import type { Point } from "./api";
+
+/**
+ * Which icon represents each thing, how big it is, and what colour.
+ *
+ * WHY LINE ICONS AGAIN, AFTER THE EMOJI DETOUR
+ * Six attempts at icons died against deck.gl issue #9554 — IconLayer simply does
+ * not render on GlobeView — and the emoji fallback through TextLayer failed too.
+ * Cesium's BillboardCollection has neither problem: it takes an image (a canvas,
+ * in our case) per marker and draws the whole collection with WebGL instancing.
+ * So the Lucide icons come back, and this file is once again about meaning
+ * rather than about working around a renderer.
+ *
+ * SIZES ARE IN PIXELS, NOT METRES. Sizing in metres is what made markers fill
+ * the screen when zoomed in — a 25 km radius is invisible at world zoom and
+ * enormous at city zoom. Constant screen size is how FlightRadar24 behaves.
+ */
+
+export interface Symbol {
+  /** Lucide icon name — must exist in src/icons/ and in billboards.ts SVGS. */
+  icon: string;
+  /** On-screen size in pixels. */
+  size: number;
+  color: [number, number, number];
+  label: string;
+  /** Rotate to the object's heading (aircraft only). */
+  rotates?: boolean;
+}
+
+export const SYMBOLS: Record<string, Symbol> = {
+  adsb_military: {
+    icon: "plane",
+    size: 26,
+    color: [34, 211, 238],
+    label: "Military aircraft",
+    rotates: true,
+  },
+  satellites: {
+    icon: "satellite",
+    size: 26,
+    color: [251, 191, 36],
+    label: "Satellites",
+  },
+  rocket_launches: {
+    icon: "rocket",
+    size: 26,
+    color: [167, 139, 250],
+    label: "Launch pads",
+  },
+  tropical_cyclones: {
+    icon: "tornado",
+    size: 38,
+    color: [244, 114, 182],
+    label: "Cyclones",
+  },
+  gdacs_disasters: {
+    icon: "triangle-alert",
+    size: 26,
+    color: [251, 146, 60],
+    label: "Disasters",
+  },
+  nws_alerts: {
+    icon: "cloud-lightning",
+    size: 26,
+    color: [250, 204, 21],
+    label: "US weather alerts",
+  },
+  usgs_quakes: {
+    icon: "circle-dot",
+    size: 22,
+    color: [248, 113, 113],
+    label: "Earthquakes",
+  },
+  emsc_quakes: {
+    icon: "circle-dot",
+    size: 22,
+    // Deliberately a different hue from USGS. The two feeds overlap on large
+    // events, and seeing the same quake twice in the same colour reads as a
+    // duplicate bug rather than as two agencies agreeing.
+    color: [251, 146, 120],
+    label: "Earthquakes (EMSC)",
+  },
+  gvp_volcanoes: {
+    icon: "mountain",
+    size: 24,
+    color: [239, 120, 90],
+    label: "Volcanoes",
+  },
+  nasa_eonet: {
+    icon: "flame",
+    size: 26,
+    color: [163, 230, 53],
+    label: "Natural events",
+  },
+};
+
+export const DEFAULT_SYMBOL: Symbol = {
+  icon: "circle-dot",
+  size: 20,
+  color: [148, 163, 184],
+  label: "Other",
+};
+
+/**
+ * EONET bundles wildfires, volcanoes, icebergs and storms into one feed, so one
+ * icon for all of them throws away most of the signal. Its categories are in the
+ * props, so split per event — this is where much of "instantly know what it is"
+ * comes from: one feed becoming several recognisable things.
+ */
+const EONET_MAP: Array<[RegExp, string, [number, number, number]]> = [
+  [/wildfire|fire/i, "flame", [251, 146, 60]],
+  [/volcano/i, "mountain", [239, 120, 90]],
+  [/sea ?ice|iceberg|snow/i, "snowflake", [147, 214, 255]],
+  [/storm|cyclone/i, "tornado", [244, 114, 182]],
+  [/flood|water/i, "droplets", [96, 165, 250]],
+  [/dust|haze|wind/i, "wind", [200, 190, 140]],
+];
+
+export function symbolFor(source: string, p?: Point): Symbol {
+  const base = SYMBOLS[source] ?? DEFAULT_SYMBOL;
+  if (source !== "nasa_eonet" || !p) return base;
+
+  const cat = String(p.props?.category ?? p.props?.categories ?? p.label ?? "");
+  for (const [re, icon, color] of EONET_MAP) {
+    if (re.test(cat)) return { ...base, icon, color };
+  }
+  return base;
+}
+
+/** Size scaled by magnitude/intensity where the feed carries one. */
+export function sizeFor(source: string, p: Point, base: number): number {
+  if (source === "usgs_quakes") {
+    const m = Number(p.props?.magnitude ?? 0);
+    if (Number.isFinite(m) && m > 0) {
+      // Magnitude is logarithmic; a linear scale makes every quake look alike.
+      return Math.max(14, Math.min(46, base * (m / 3.2) ** 1.7));
+    }
+  }
+  if (source === "tropical_cyclones") {
+    const kt = Number(p.props?.intensity_kt ?? 0);
+    if (Number.isFinite(kt) && kt > 0) return Math.max(26, Math.min(58, base * (kt / 65)));
+  }
+  if (source === "gdacs_disasters") {
+    const lvl = String(p.props?.alert_level ?? "").toLowerCase();
+    if (lvl === "red") return base * 1.5;
+    if (lvl === "orange") return base * 1.2;
+  }
+  return base;
+}
+
+/**
+ * Colour override where a point carries severity.
+ *
+ * Quantised on purpose: every distinct colour is a separate rasterised icon in
+ * Cesium's texture atlas, so a continuous gradient would mean one texture per
+ * earthquake. Six magnitude buckets read the same and cost six textures.
+ */
+export function colorFor(
+  source: string,
+  p: Point,
+  base: [number, number, number],
+): [number, number, number] {
+  if (source === "gdacs_disasters") {
+    const lvl = String(p.props?.alert_level ?? "").toLowerCase();
+    if (lvl === "red") return [239, 68, 68];
+    if (lvl === "orange") return [251, 146, 60];
+    if (lvl === "green") return [132, 204, 22];
+  }
+  if (source === "usgs_quakes") {
+    const m = Number(p.props?.magnitude ?? 0);
+    // 0..5 buckets over magnitude 2..6.
+    const step = Math.max(0, Math.min(5, Math.round(((m - 2) / 4) * 5)));
+    const t = step / 5;
+    return [
+      Math.round(250 - 10 * t),
+      Math.round(180 - 120 * t),
+      Math.round(150 - 100 * t),
+    ];
+  }
+  if (source === "nws_alerts") {
+    const sev = String(p.props?.severity ?? "").toLowerCase();
+    if (sev === "extreme") return [239, 68, 68];
+    if (sev === "severe") return [251, 146, 60];
+  }
+  return base;
+}
+
+/* -------------------------------------------------------------- decluttering */
+
+/**
+ * Camera-distance bands, in metres, past which a marker stops being drawn.
+ *
+ * WHY DRAWING EVERYTHING AT EVERY ZOOM IS WRONG
+ * 954 markers on a whole-globe view is not a map of the world, it is a texture.
+ * Europe and the continental US become solid blobs and the three cyclones —
+ * the only things on screen anyone would act on — are buried under 200 routine
+ * M2.5 earthquakes. Zoom Earth, FlightRadar24 and Windy all do the same thing
+ * instead: the further out you are, the higher the bar for being drawn.
+ *
+ * Cesium enforces this per billboard through `distanceDisplayCondition`, so it
+ * costs one property at build time and nothing per frame — no zoom listeners, no
+ * rebuilding the scene when the camera moves.
+ *
+ * The numbers are camera-to-marker distances, not zoom levels:
+ *   ALWAYS       beyond the maximum zoom-out, so effectively never hidden
+ *   CONTINENTAL  about the point where one continent fills the view
+ *   REGIONAL     a large country
+ *   LOCAL        a metro area
+ */
+export const RANGE = {
+  ALWAYS: 6e7,
+  CONTINENTAL: 1.4e7,
+  REGIONAL: 4e6,
+  LOCAL: 1.2e6,
+} as const;
+
+/**
+ * How far out a point stays worth drawing.
+ *
+ * The rule is significance, not source: a magnitude 6.2 quake is visible from
+ * orbit and a 2.4 needs you to be looking at the region already. This is the
+ * only place that judgement lives.
+ */
+export function rangeFor(source: string, p: Point): number {
+  switch (source) {
+    case "tropical_cyclones":
+      // Three of them, and they are the headline. Always.
+      return RANGE.ALWAYS;
+
+    case "usgs_quakes": {
+      const m = Number(p.props?.magnitude ?? 0);
+      if (m >= 5.5) return RANGE.ALWAYS;
+      if (m >= 4.5) return RANGE.CONTINENTAL;
+      if (m >= 3.0) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "emsc_quakes": {
+      // Same magnitude thresholds as USGS — the rule is significance, not who
+      // reported it.
+      const m = Number(p.props?.magnitude ?? 0);
+      if (m >= 5.5) return RANGE.ALWAYS;
+      if (m >= 4.5) return RANGE.CONTINENTAL;
+      if (m >= 3.0) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "gvp_volcanoes":
+      /**
+       * REGIONAL, NOT ALWAYS — and this is the case that justifies the whole
+       * tiering scheme.
+       *
+       * 1,214 volcanoes is more markers than every other feed combined. Drawn at
+       * world zoom they trace the Ring of Fire as a solid band and bury the
+       * handful of things that are actually happening right now. A dormant
+       * volcano is context you want when you are already looking at Indonesia,
+       * not a headline.
+       */
+      return RANGE.REGIONAL;
+
+    case "gdacs_disasters": {
+      const lvl = String(p.props?.alert_level ?? "").toLowerCase();
+      if (lvl === "red" || lvl === "orange") return RANGE.ALWAYS;
+      return RANGE.CONTINENTAL;
+    }
+
+    case "nws_alerts": {
+      const sev = String(p.props?.severity ?? "").toLowerCase();
+      if (sev === "extreme" || sev === "severe") return RANGE.ALWAYS;
+      return RANGE.CONTINENTAL;
+    }
+
+    case "nasa_eonet": {
+      // Volcanoes, icebergs and severe storms are rare and globally notable.
+      // Wildfires are most of this feed and cluster heavily.
+      const cat = String(p.props?.category ?? p.props?.categories ?? p.label ?? "");
+      if (/volcano|iceberg|sea ?ice|storm|cyclone/i.test(cat)) return RANGE.ALWAYS;
+      return RANGE.CONTINENTAL;
+    }
+
+    case "satellites":
+      // The orbital shell IS the world view. Never thin it.
+      return RANGE.ALWAYS;
+
+    case "adsb_military":
+      // Only ~70 worldwide, and they are the reason people open this.
+      return RANGE.ALWAYS;
+
+    case "rocket_launches":
+      // Static infrastructure, and it piles up on a handful of capes.
+      return RANGE.CONTINENTAL;
+
+    default:
+      return RANGE.CONTINENTAL;
+  }
+}

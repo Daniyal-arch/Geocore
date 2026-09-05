@@ -1,0 +1,731 @@
+/**
+ * The 3D globe, rendered with CesiumJS.
+ *
+ * WHY CESIUM AND NOT DECK.GL
+ * deck.gl's GlobeView is experimental, and IconLayer does not work on it at all
+ * (deck.gl issue #9554, still open against v9.1.0). Six attempts at an icon
+ * atlas produced nothing visible, and the TextLayer/emoji fallback failed too —
+ * only geometry layers draw on that projection, which is why everything ended up
+ * as circles no matter what was asked for.
+ *
+ * Cesium was built for exactly this: a real perspective camera on a real
+ * ellipsoid, with BillboardCollection drawing thousands of textured markers in
+ * one instanced call. It is also what gods-eye-view uses, which is a reasonable
+ * signal given the same requirements.
+ *
+ * The trade is bundle size — Cesium is several megabytes — paid once and cached
+ * by the browser. In a production build vite-plugin-cesium keeps it out of our
+ * bundle entirely and loads the prebuilt library from a script tag, so our own
+ * code stays around 17 kB.
+ */
+
+import {
+  BillboardCollection,
+  Cartesian2,
+  CameraEventType,
+  Cartesian3,
+  Color,
+  Credit,
+  BoundingSphere,
+  DistanceDisplayCondition,
+  Ellipsoid,
+  HeightReference,
+  HorizontalOrigin,
+  ImageryLayer,
+  Ion,
+  Material,
+  NearFarScalar,
+  Occluder,
+  PolylineCollection,
+  UrlTemplateImageryProvider,
+  VerticalOrigin,
+  Viewer,
+} from "cesium";
+// NOTE: widgets.css is injected by vite-plugin-cesium in both dev and build.
+// Importing it here as well shipped the same 30 kB twice.
+
+import type { Billboard } from "cesium";
+import type { Point, Trail } from "./api";
+import { symbolFor, sizeFor, colorFor, rangeFor, RANGE } from "./symbols";
+import { billboardFor, BILLBOARD_PX, noseOffsetDeg, billboardCacheSize } from "./billboards";
+
+/**
+ * No Cesium Ion account is used anywhere in this app: imagery is CARTO, terrain
+ * is the plain ellipsoid, and the star field ships with the package. Blanking
+ * the token is deliberate — if some future change starts pulling an Ion asset it
+ * will fail loudly here rather than quietly burning someone else's demo quota.
+ */
+Ion.defaultAccessToken = "";
+
+/**
+ * Ground markers are CLAMPED, not lifted.
+ *
+ * The obvious fix for markers z-fighting with the globe is to nudge them a few
+ * kilometres up. It works at world zoom and falls apart the moment you zoom into
+ * a country: a 12 km lift seen at an angle puts an earthquake visibly off its
+ * own epicentre, and at city zoom it is a quarter of the screen. CLAMP_TO_GROUND
+ * is Cesium's own mechanism for this — it pins the billboard to the surface and
+ * handles the depth offset itself, at every zoom.
+ */
+const CLAMPED = HeightReference.CLAMP_TO_GROUND;
+
+/**
+ * Altitude exaggeration, capped.
+ *
+ * Unlike deck.gl's globe, Cesium has a true perspective camera, so a satellite
+ * at 420 km genuinely reads as being above the surface — exaggeration is no
+ * longer needed to see the shell, which is why it now defaults to off. The
+ * toggle stays because it makes the LEO/MEO spread easier to read, and the cap
+ * stays because an uncapped multiplier once threw 2,400 km orbits out to five
+ * Earth radii with ground tethers shooting off the screen.
+ */
+export const ALT_EXAGGERATION = 3;
+const MAX_VISUAL_ALT = 2_400_000;
+
+const DEG = Math.PI / 180;
+
+export interface Picked {
+  source: string;
+  point: Point;
+}
+
+export interface Scene {
+  viewer: Viewer;
+  /** Replace every marker and line. Called on each refresh. */
+  sync(
+    data: Map<string, Point[]>,
+    trails: Map<string, Trail[]>,
+    visible: Set<string>,
+    exaggerate: boolean,
+    /** Ignore the zoom tiering and draw every marker at every distance. */
+    showAll: boolean,
+  ): void;
+  setSpinning(on: boolean): void;
+  /** How many markers the current camera distance actually lets through. */
+  visibleCount(): number;
+  /** Fires (throttled) whenever the camera settles somewhere new. */
+  onCameraChange(cb: () => void): void;
+  /** Fires when the user takes the camera — the caller stops the idle spin. */
+  onInteract(cb: () => void): void;
+  onHover(cb: (hit: Picked | null, x: number, y: number) => void): void;
+  /** Fires if the render loop throws. Cesium stops drawing when this happens. */
+  onError(cb: (message: string) => void): void;
+  /** Switch to the next basemap; returns the one now showing. */
+  nextBasemap(): Basemap;
+}
+
+export interface Basemap {
+  id: string;
+  label: string;
+  url: string;
+  maximumLevel: number;
+  credit: string;
+  /** Shown under tiles that have not loaded yet. Match the imagery or it flashes. */
+  base: [number, number, number];
+}
+
+/**
+ * Basemaps, best first. All keyless — no Cesium Ion, no Esri key, no CARTO key.
+ *
+ * CARTO USED TO BE HERE AND CANNOT COME BACK: it now stamps "API KEY REQUIRED"
+ * diagonally across every anonymous tile. The tiles still return HTTP 200, so no
+ * amount of error handling detects it — it is only visible by looking at one.
+ *
+ * Satellite leads because a real-Earth globe is what makes this read as a view
+ * of the planet rather than a diagram of it, and because saturated markers need
+ * something with tonal range underneath them. The grey canvas that was here
+ * before is technically fine and visually flat: pale blue-grey at world zoom,
+ * which is what "dull" meant.
+ */
+export const BASEMAPS: Basemap[] = [
+  {
+    id: "satellite",
+    label: "satellite",
+    url:
+      "https://services.arcgisonline.com/ArcGIS/rest/services/" +
+      "World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    maximumLevel: 19,
+    credit: "Esri, Maxar, Earthstar Geographics",
+    base: [10, 22, 38],
+  },
+  {
+    id: "night",
+    label: "night lights",
+    // NASA Black Marble. Deep navy oceans, gold city lights — the actual
+    // "god's eye view" look, and the closest match to this UI.
+    //
+    // CAPPED AT LEVEL 8: that is all GIBS publishes for this layer, so zooming
+    // past a large region gives you blurry upscaling. It is a planet-scale mood
+    // layer, not a street map, and it is listed second for that reason.
+    url:
+      "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_CityLights_2012/" +
+      "default/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg",
+    maximumLevel: 8,
+    credit: "NASA EOSDIS GIBS",
+    base: [6, 12, 26],
+  },
+  {
+    id: "dark",
+    label: "dark",
+    url:
+      "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/" +
+      "World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+    maximumLevel: 16,
+    credit: "Esri, HERE, Garmin, © OpenStreetMap contributors",
+    base: [18, 24, 30],
+  },
+];
+
+/**
+ * NOTE THE {z}/{y}/{x} ORDER on the Esri services — row before column, unlike
+ * almost every other XYZ service. Swapping them yields a plausible-looking map
+ * of entirely the wrong places.
+ */
+function makeBasemap(b: Basemap): ImageryLayer {
+  return new ImageryLayer(
+    new UrlTemplateImageryProvider({
+      url: b.url,
+      maximumLevel: b.maximumLevel,
+      // Attribution is a licence condition, not a nicety. The stylesheet keeps
+      // it small; it does not remove it.
+      credit: new Credit(b.credit, false),
+    }),
+  );
+}
+
+export function createScene(container: HTMLElement): Scene {
+  const viewer = new Viewer(container, {
+    baseLayer: makeBasemap(BASEMAPS[0]),
+    // Every widget we do not want. Left on, these add a search box, a layer
+    // picker that queries Ion, a clock and a timeline across the bottom.
+    baseLayerPicker: false,
+    geocoder: false,
+    homeButton: false,
+    sceneModePicker: false,
+    navigationHelpButton: false,
+    animation: false,
+    timeline: false,
+    fullscreenButton: false,
+    // Cesium's own info panel and green selection box would fight our HUD.
+    infoBox: false,
+    selectionIndicator: false,
+    // Cesium's built-in crash dialog shows the message and hides the stack
+    // behind a "See more..." link, which is the one part worth having. The
+    // renderError handler below prints the whole thing instead.
+    showRenderLoopErrors: false,
+  });
+
+  const scene = viewer.scene;
+  const globe = scene.globe;
+
+  // NO DAY/NIGHT TERMINATOR.
+  // It looks superb on a marketing screenshot and it is wrong for this: half the
+  // planet goes black, and the markers over it become unreadable through no
+  // fault of the data. A monitoring globe should be lit evenly — you are not
+  // looking at a photograph of Earth, you are looking at what is happening on
+  // it. The atmosphere stays, because that is limb glow rather than shading.
+  globe.enableLighting = false;
+  globe.showGroundAtmosphere = true;
+  // Ocean colour while tiles are still loading — without it new tiles flash
+  // against Cesium's default pale blue.
+  globe.baseColor = Color.fromBytes(
+    BASEMAPS[0].base[0], BASEMAPS[0].base[1], BASEMAPS[0].base[2],
+  );
+
+  // WITHOUT THIS, MARKERS ON THE FAR SIDE OF THE PLANET DRAW THROUGH IT.
+  // Cesium's default is to let billboards float above terrain so map pins are
+  // never hidden by a mountain; on a whole-globe view that means seeing every
+  // aircraft over Australia while looking at Europe.
+  globe.depthTestAgainstTerrain = true;
+
+  let basemapIndex = 0;
+  function setBasemap(index: number) {
+    basemapIndex = ((index % BASEMAPS.length) + BASEMAPS.length) % BASEMAPS.length;
+    const b = BASEMAPS[basemapIndex];
+    // Drop the old layer before adding the new one, or tiles from both blend.
+    viewer.imageryLayers.removeAll();
+    viewer.imageryLayers.add(makeBasemap(b));
+    globe.baseColor = Color.fromBytes(b.base[0], b.base[1], b.base[2]);
+  }
+
+  scene.fog.enabled = true;
+  // Optional in Cesium's types because a viewer can be built without a sky box.
+  if (scene.skyAtmosphere) scene.skyAtmosphere.show = true;
+
+  // Start on roughly the framing the deck.gl version used.
+  viewer.camera.setView({
+    destination: Cartesian3.fromDegrees(12, 22, 26_000_000),
+  });
+  /**
+   * ZOOM LIMITS ARE DELIBERATELY LEFT AT CESIUM'S DEFAULTS.
+   *
+   * The first version set a 300 km floor, which made zooming in on a country
+   * impossible by construction. Raising it to 800 m did not fix the reported
+   * problem, which means the limits were never the whole story — so they are
+   * gone entirely rather than replaced with another guess. Cesium's defaults
+   * (1 m to unbounded) are known-good; anything we impose has to earn its place
+   * against an actual observed problem.
+   *
+   * enableZoom is set explicitly for the same reason: to take it off the list of
+   * things that could be false.
+   */
+  const camCtl = scene.screenSpaceCameraController;
+  camCtl.enableZoom = true;
+  camCtl.enableRotate = true;
+  camCtl.enableTilt = true;
+
+  const billboards = scene.primitives.add(
+    new BillboardCollection({ scene }),
+  ) as BillboardCollection;
+  const polylines = scene.primitives.add(new PolylineCollection()) as PolylineCollection;
+
+  /**
+   * A FRESH Material per polyline. Never cache and reuse one.
+   *
+   * The first version of this cached Materials by colour to "preserve batching".
+   * Both halves of that were wrong, and it crashed the renderer ten seconds
+   * after the first frame:
+   *
+   *  - Batching does not work that way. PolylineCollection keys its buckets on
+   *    `material.type` — the STRING "Color" — not on the instance, so a hundred
+   *    separate Color materials already land in one bucket. Caching bought
+   *    nothing.
+   *  - `PolylineCollection.removeAll()` DESTROYS the material of every polyline
+   *    it drops (`Polyline._destroy` does `this._material.destroy()`). A cached
+   *    instance therefore comes back destroyed on the next sync, and in a
+   *    release build Cesium's destroyed-object methods are silent no-ops that
+   *    return undefined rather than throwing — so the failure surfaces much
+   *    later, as `Cannot read properties of undefined (reading 'type')` deep
+   *    inside the render loop.
+   *
+   * Handing every polyline its own Material means Cesium owns it outright and
+   * can destroy it whenever it likes, which is the only safe arrangement.
+   */
+  function lineMaterial(c: [number, number, number], alpha: number): Material {
+    return Material.fromType("Color", {
+      color: Color.fromBytes(c[0], c[1], c[2], Math.round(alpha * 255)),
+    });
+  }
+
+  /**
+   * NEGATIVE ALTITUDE IS CLAMPED TO THE SURFACE.
+   *
+   * An earthquake's "altitude" is its focal depth: a magnitude 4.9 at 77 km came
+   * back as alt = -77000. Taking that literally buried the marker 77 km inside
+   * the planet (231 km with exaggeration on), where it is both invisible from
+   * outside and impossible to occlude correctly — a point below the surface is
+   * behind the horizon from everywhere.
+   *
+   * An epicentre marker belongs ON the surface at its epicentre. The depth is
+   * still carried in the properties and shown in the tooltip, which is where a
+   * number like that is actually readable.
+   */
+  function heightOf(alt: number | null | undefined, exaggerate: boolean): number {
+    if (alt == null || alt <= 0) return 0;
+    const a = exaggerate ? alt * ALT_EXAGGERATION : alt;
+    return Math.min(a, MAX_VISUAL_ALT);
+  }
+
+  /**
+   * The local "north" direction at a point, as a unit vector in Earth-fixed
+   * coordinates.
+   *
+   * This is what makes aircraft point the right way. Cesium's `rotation` alone
+   * is a screen-space angle, and on a globe "up on screen" is only north at the
+   * centre of the view — a plane over Greenland would be rotated by however much
+   * the projection happens to twist there. Handing Cesium the real north vector
+   * as `alignedAxis` makes rotation mean "degrees from north", everywhere.
+   */
+  function northAt(lat: number, lon: number): Cartesian3 {
+    const la = lat * DEG;
+    const lo = lon * DEG;
+    return new Cartesian3(
+      -Math.sin(la) * Math.cos(lo),
+      -Math.sin(la) * Math.sin(lo),
+      Math.cos(la),
+    );
+  }
+
+  let logged = false;
+
+  /**
+   * Every marker's position and cut-off distance, kept so the HUD can answer
+   * "how much am I not seeing right now".
+   *
+   * Cesium evaluates distanceDisplayCondition on the GPU and never tells you the
+   * count, and the honest answer to "should I be worried about what is hidden"
+   * is a number, not a promise.
+   */
+  const ranges: Array<{ bb: Billboard; pos: Cartesian3; far: number }> = [];
+
+  function sync(
+    data: Map<string, Point[]>,
+    trails: Map<string, Trail[]>,
+    visible: Set<string>,
+    exaggerate: boolean,
+    showAll: boolean,
+  ) {
+    // Wholesale rebuild. At ~1,000 markers this is well under a millisecond and
+    // it keeps the code honest — there is no stale-marker class of bug. If a
+    // feed ever pushes this into the hundreds of thousands, diff by id instead.
+    billboards.removeAll();
+    polylines.removeAll();
+
+    let markers = 0;
+    ranges.length = 0;
+    cullDirty = true;
+
+    for (const [source, points] of data) {
+      if (!visible.has(source) || points.length === 0) continue;
+      const base = symbolFor(source);
+
+      // ---- trails, added first so they sit under the markers ---------------
+      const tr = trails.get(source);
+      if (tr) {
+        for (const t of tr) {
+          if (t.path.length < 2) continue;
+          polylines.add({
+            positions: t.path.map((tp) =>
+              Cartesian3.fromDegrees(tp.lon, tp.lat, heightOf(tp.alt, exaggerate)),
+            ),
+            width: 1.5,
+            material: lineMaterial(base.color, 0.18),
+          });
+        }
+      }
+
+      // ---- tether satellites to the ground so altitude is unambiguous ------
+      if (source === "satellites") {
+        for (const p of points) {
+          if (p.alt == null) continue;
+          polylines.add({
+            positions: [
+              Cartesian3.fromDegrees(p.lon, p.lat, 0),
+              Cartesian3.fromDegrees(p.lon, p.lat, heightOf(p.alt, exaggerate)),
+            ],
+            width: 1,
+            // Faint on purpose: at full opacity 157 tethers read as a ball of
+            // yarn and hide the planet behind them.
+            material: lineMaterial(base.color, 0.1),
+            // And hidden entirely from far out, where 157 radial spikes are the
+            // single noisiest thing on screen. They earn their place once you
+            // are close enough for altitude to be the question you are asking.
+            distanceDisplayCondition: showAll
+              ? undefined
+              : new DistanceDisplayCondition(0, RANGE.CONTINENTAL),
+          });
+        }
+      }
+
+      // ---- markers ---------------------------------------------------------
+      const rotates = base.rotates === true;
+      for (const p of points) {
+        if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
+
+        const sym = symbolFor(source, p);
+        const color = colorFor(source, p, sym.color);
+        const px = sizeFor(source, p, sym.size);
+        const key = `${sym.icon}|${color.join(",")}`;
+
+        const bb = billboards.add({
+          position: Cartesian3.fromDegrees(p.lon, p.lat, heightOf(p.alt, exaggerate)),
+          // Anything without an altitude of its own belongs on the surface.
+          // Depth counts as ground: see heightOf.
+          heightReference: (p.alt ?? 0) <= 0 ? CLAMPED : HeightReference.NONE,
+          // The canvas is rasterised at BILLBOARD_PX; scale takes it to the
+          // on-screen size the symbol asked for. Cesium billboards are sized in
+          // pixels, so this stays constant as you zoom — the behaviour we wanted
+          // and could not get from metre-sized markers.
+          scale: px / BILLBOARD_PX,
+          horizontalOrigin: HorizontalOrigin.CENTER,
+          verticalOrigin: VerticalOrigin.CENTER,
+          // The declutter rule. See rangeFor() in symbols.ts for the reasoning.
+          distanceDisplayCondition: new DistanceDisplayCondition(
+            0,
+            showAll ? RANGE.ALWAYS : rangeFor(source, p),
+          ),
+          // Shrink a little with distance. Constant pixel size is right when you
+          // are looking at one country and slightly too shouty when you are
+          // looking at the whole planet.
+          scaleByDistance: new NearFarScalar(1e6, 1, 3e7, 0.7),
+          id: { source, point: p } as Picked,
+        });
+
+        // setImage(id, canvas) RATHER THAN passing `image` to add().
+        // Cesium keys its internal texture atlas on the image id. Handing it a
+        // canvas with no id makes it mint a fresh GUID per billboard, so the
+        // same twelve icons would be uploaded a thousand times over. With an
+        // explicit key the atlas holds one entry per icon+colour pair.
+        bb.setImage(key, billboardFor(sym.icon, color));
+
+        if (rotates) {
+          const t = Number(p.props?.track ?? p.props?.heading ?? NaN);
+          if (Number.isFinite(t)) {
+            bb.alignedAxis = northAt(p.lat, p.lon);
+            // Cesium rotates counter-clockwise; a heading is clockwise from
+            // north. The nose offset corrects for icons that are not drawn
+            // pointing straight up.
+            bb.rotation = -(t - noseOffsetDeg(sym.icon)) * DEG;
+          }
+        }
+        ranges.push({ bb, pos: bb.position, far: bb.distanceDisplayCondition.far });
+        markers++;
+      }
+    }
+
+    // One-time proof that images actually reached the GPU. Every failure in the
+    // icon saga was silent, so this stays in: "0 billboards" and "billboards
+    // exist but draw nothing" are different bugs and looked identical.
+    if (!logged && markers) {
+      logged = true;
+      console.info(
+        `[scene] ${markers} billboards, ${polylines.length} polylines, ` +
+          `${billboardCacheSize()} distinct icon textures`,
+      );
+    }
+  }
+
+  /* ---------------------------------------------------------------- camera */
+
+  let spinning = true;
+  const SPIN_RATE = 0.0009; // radians per frame; ~2 minutes for a full lap
+
+  scene.preRender.addEventListener(() => {
+    if (spinning) viewer.camera.rotate(Cartesian3.UNIT_Z, -SPIN_RATE);
+  });
+
+  /**
+   * A render-loop crash stops Cesium dead and leaves a black canvas.
+   *
+   * Printing the full stack matters more here than anywhere else in the app: the
+   * throw happens deep inside Cesium's own frame code, so the message alone
+   * ("Cannot read properties of undefined") names neither the primitive nor the
+   * property that was wrong. The stack does.
+   */
+  const errorCbs: Array<(m: string) => void> = [];
+  scene.renderError.addEventListener((_scene: unknown, error: unknown) => {
+    const err = error as Error;
+    console.error("[scene] render loop stopped:", err?.stack ?? err);
+    const msg = String(err?.message ?? err).slice(0, 90);
+    errorCbs.forEach((cb) => cb(msg));
+  });
+
+  /**
+   * Count the markers the current camera distance lets through.
+   *
+   * Walked on demand rather than every frame: ~950 distance comparisons is
+   * trivial once after the camera settles and wasteful sixty times a second.
+   */
+  /**
+   * HIDE MARKERS ON THE FAR SIDE OF THE PLANET.
+   *
+   * A quake south of Fiji was drawing over the Alps. That is not a coordinate
+   * bug — Fiji is very nearly antipodal to central Europe, and the antipode sits
+   * dead on the view axis, so far-side markers project into the middle of the
+   * screen and then slide toward their true position as you rotate.
+   *
+   * Depth testing was supposed to prevent this and structurally cannot here.
+   * Cesium culls by DRAW COMMAND, and a single BillboardCollection holding
+   * markers spread across the whole globe has a bounding sphere enclosing the
+   * entire Earth — so the collection is never occluded and every billboard in it
+   * gets drawn, wherever it is.
+   *
+   * Occluder answers the question directly, per marker: with the Earth as the
+   * occluding sphere and the camera where it is, can this point be seen? It
+   * accounts for the point's own height, so a satellite at 500 km still shows
+   * while it is over the horizon — which a naive "is it facing us" dot product
+   * against the surface normal would get wrong.
+   *
+   * The sphere uses the POLAR radius. The real ellipsoid bulges about 21 km
+   * further at the equator, so a sphere of that radius occludes very slightly
+   * less than the true Earth. That errs toward showing a marker that is a
+   * hair over the horizon, which is the right way to be wrong here: briefly
+   * showing a real marker beats hiding one.
+   */
+  const occluder = new Occluder(
+    new BoundingSphere(Cartesian3.ZERO, Ellipsoid.WGS84.minimumRadius),
+    scene.camera.positionWC,
+  );
+  let shown = 0;
+  let lastEye = Cartesian3.clone(scene.camera.positionWC, new Cartesian3());
+  let cullDirty = true;
+
+  function cull() {
+    const eye = scene.camera.positionWC;
+    occluder.cameraPosition = eye;
+    shown = 0;
+    for (const r of ranges) {
+      // Both tests must pass: over the horizon, and within the significance
+      // range the declutter tiering assigned it.
+      const visible =
+        occluder.isPointVisible(r.pos) && Cartesian3.distance(eye, r.pos) <= r.far;
+      r.bb.show = visible;
+      if (visible) shown++;
+    }
+    Cartesian3.clone(eye, lastEye);
+    cullDirty = false;
+  }
+
+  // Recomputed only when the camera actually moved. A thousand horizon tests is
+  // cheap, but running them on every frame of an idle globe is free waste.
+  scene.preRender.addEventListener(() => {
+    if (cullDirty || !Cartesian3.equals(scene.camera.positionWC, lastEye)) cull();
+  });
+
+  function visibleCount(): number {
+    return shown;
+  }
+
+  // Cesium fires camera.changed only after the camera has moved by a set
+  // fraction of the view, which is exactly the "settled somewhere new" signal
+  // the HUD wants — no throttling of our own needed.
+  scene.camera.percentageChanged = 0.15;
+  const cameraCbs: Array<() => void> = [];
+  scene.camera.changed.addEventListener(() => cameraCbs.forEach((cb) => cb()));
+
+  /**
+   * "The user took the camera" — detected with plain passive DOM listeners
+   * rather than a second Cesium ScreenSpaceEventHandler.
+   *
+   * Cesium's camera controller owns the input pipeline on this canvas. Adding
+   * our own handler for WHEEL and LEFT_DOWN just to notice interaction means
+   * competing with it for the events that make the globe move, for something
+   * that needs no interpretation at all. Passive listeners cannot interfere by
+   * construction — the browser will not even let them call preventDefault.
+   */
+  const interactCbs: Array<() => void> = [];
+  const fireInteract = () => interactCbs.forEach((cb) => cb());
+  for (const evt of ["pointerdown", "wheel", "touchstart"]) {
+    scene.canvas.addEventListener(evt, fireInteract, { passive: true });
+  }
+
+  /**
+   * Wheel counter, for telling two very different failures apart.
+   *
+   * "Zoom does not work" has two possible causes and they need opposite fixes:
+   * the wheel events never reach the canvas (something is covering it, or the
+   * listener is on the wrong element), or they arrive and Cesium declines to act
+   * on them (a limit, a disabled flag, a failed pick). Counting arrivals settles
+   * which one it is in a single glance instead of another round of guessing.
+   */
+  /**
+   * Does CESIUM see the wheel, or only we?
+   *
+   * Our own listener firing proves the event reached the canvas. It does not
+   * prove Cesium's CameraEventAggregator — which owns a separate handler on that
+   * same canvas — picked it up, and only the aggregator's view of the wheel can
+   * reach handleZoom. Reaching into the private _aggregator is not something to
+   * ship, but three rounds of inference have now been wrong and this is the one
+   * measurement that separates "event lost before Cesium" from "Cesium saw it
+   * and declined".
+   */
+  const agg = (camCtl as unknown as {
+    _aggregator?: { isMoving(type: number, mod?: number): boolean };
+  })._aggregator;
+
+  scene.canvas.addEventListener(
+    "wheel",
+    (e) => {
+      const ev = e as WheelEvent;
+      // SAMPLED HERE, NOT IN preUpdate. Cesium's aggregator is reset at the end
+      // of screenSpaceCameraController.update(), which initializeFrame() runs
+      // BEFORE preUpdate is raised — so a probe there always reads zero whether
+      // or not Cesium saw anything. Cesium registers its wheel listener on this
+      // same canvas at Viewer construction, before this one, so by the time we
+      // run its handler has already recorded the movement and isMoving is still
+      // live.
+      if (agg?.isMoving?.(CameraEventType.WHEEL)) {
+        return; // Cesium took the event; its own zoom will run this frame.
+      }
+
+      /**
+       * FALLBACK ZOOM — runs only when Cesium declined the wheel.
+       *
+       * Dragging to rotate works, which proves Cesium's event handler is alive
+       * and receiving input on this canvas; only the wheel path fails here. I
+       * have not yet proven why, and after several wrong theories I would rather
+       * ship a working zoom than another diagnosis.
+       *
+       * The guard above is what makes this safe to leave in: on any machine
+       * where Cesium's own wheel handling works, isMoving is true and this code
+       * never runs, so there is no double-zoom. It disables itself.
+       *
+       * The step is proportional to altitude because a fixed step is unusable at
+       * both ends — 100 km is imperceptible from 26,000 km up and catastrophic
+       * at 2 km. The floor keeps the last approach from stalling.
+       */
+      const h = scene.camera.positionCartographic.height;
+      const step = Math.max(500, h * 0.22);
+      if (ev.deltaY < 0) {
+        // Never cross the surface: leave at least a few hundred metres.
+        scene.camera.zoomIn(Math.min(step, Math.max(0, h - 300)));
+      } else {
+        scene.camera.zoomOut(step);
+      }
+      cameraCbs.forEach((cb) => cb());
+    },
+    { passive: true },
+  );
+
+  return {
+    viewer,
+    sync,
+    setSpinning(on: boolean) {
+      spinning = on;
+    },
+    onInteract(cb) {
+      interactCbs.push(cb);
+    },
+    onError(cb) {
+      errorCbs.push(cb);
+    },
+    visibleCount,
+    onCameraChange(cb) {
+      cameraCbs.push(cb);
+    },
+    nextBasemap() {
+      setBasemap(basemapIndex + 1);
+      return BASEMAPS[basemapIndex];
+    },
+    onHover(cb) {
+      /**
+       * Hover picking on a PLAIN DOM LISTENER, not a Cesium ScreenSpaceEventHandler.
+       *
+       * THIS IS WHY ZOOM WAS DEAD. Constructing a second ScreenSpaceEventHandler
+       * on scene.canvas registers DOM listeners for every input type it knows
+       * about — pointerdown, pointermove, pointerup, wheel — regardless of which
+       * ones you actually set an action for. Cesium's own camera controller owns
+       * a handler on that same canvas, and the two fight over the events that
+       * move the camera. Wheel events arrived (the counter proved it) and the
+       * camera never budged.
+       *
+       * A mousemove listener plus scene.pick() needs none of that machinery.
+       */
+      let queued = false;
+      let lx = 0;
+      let ly = 0;
+      scene.canvas.addEventListener(
+        "mousemove",
+        (e) => {
+          const ev = e as MouseEvent;
+          lx = ev.offsetX;
+          ly = ev.offsetY;
+          // One pick per frame at most. scene.pick renders an offscreen buffer,
+          // so picking on every mousemove would tank the frame rate.
+          if (queued) return;
+          queued = true;
+          requestAnimationFrame(() => {
+            queued = false;
+            const picked = scene.pick(new Cartesian2(lx, ly));
+            const hit =
+              picked && picked.id && typeof picked.id === "object" && "point" in picked.id
+                ? (picked.id as Picked)
+                : null;
+            cb(hit, lx, ly);
+          });
+        },
+        { passive: true },
+      );
+    },
+  };
+}

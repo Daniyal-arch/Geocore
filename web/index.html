@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>geocore</title>
+</head>
+<body>
+  <div id="globe-root"></div>
+  <div id="vignette"></div>
+
+  <header id="hud">
+    <div class="brand">
+      <span class="dot"></span>
+      <span class="name">geocore</span>
+      <span class="sub">live feed layer</span>
+    </div>
+    <div id="stats" class="stats">—</div>
+    <div class="ctrls">
+      <button id="alt" class="ctrl off" type="button" aria-pressed="false">altitude x1</button>
+      <button id="base" class="ctrl" type="button">satellite</button>
+      <button id="dense" class="ctrl" type="button" aria-pressed="true">declutter</button>
+      <button id="spin" class="ctrl" type="button" aria-pressed="true">spin</button>
+    </div>
+    <div id="status" class="status">connecting…</div>
+  </header>
+
+  <aside id="panel">
+    <div class="phead">Layers</div>
+    <div id="legend"></div>
+    <div class="pfoot">click to toggle</div>
+  </aside>
+
+  <div id="tooltip"></div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
