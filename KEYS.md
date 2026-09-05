@@ -1,0 +1,95 @@
+# API keys and credentials
+
+Which sources need credentials, where to get them, and what each unlocks.
+
+**Nothing currently running needs a key.** All four live feeds — `usgs_quakes`,
+`adsb_military`, `gdacs_disasters`, `nasa_eonet` — are keyless. That is deliberate: it
+keeps the project runnable by anyone who clones it.
+
+> **Never commit a key.** Read them from the environment only. The private geo repo shipped
+> six live credentials as *default values* in code — they had to be purged from all 509
+> commits with `git filter-repo`. Do not repeat that here. `.env` is gitignored.
+
+---
+
+## Free, worth getting
+
+| Source | Unlocks | Where | Notes |
+|---|---|---|---|
+| **OpenSky Network** | All civil + military aircraft globally | [opensky-network.org](https://opensky-network.org) → register → API clients | **OAuth2 client credentials now mandatory.** Shadowbroker flags a missing credential as critical-warn. The old anonymous endpoint is gone. |
+| **NASA FIRMS** | Active fire / thermal anomalies, ~3 h latency | [firms.modaps.eosdis.nasa.gov/api/area](https://firms.modaps.eosdis.nasa.gov/api/area/) → register → MAP_KEY | Free including commercial use. |
+| **AISStream.io** | Live global vessel positions, 25,000+ | [aisstream.io](https://aisstream.io) → API Keys | WebSocket, not REST. Check current terms for commercial use. |
+| **NASA Earthdata** | Sentinel-1 SAR, OPERA products | [urs.earthdata.nasa.gov](https://urs.earthdata.nasa.gov) | Archive phase, not live. |
+| **Copernicus CDSE** | Sentinel-1/2 imagery | [dataspace.copernicus.eu](https://dataspace.copernicus.eu) | OAuth2. Archive phase. |
+| **ACLED** | Armed conflict event data | [acleddata.com](https://acleddata.com/data) | Free for research; check licence for commercial. |
+| **Cloudflare Radar** | Internet outage detection | [dash.cloudflare.com](https://dash.cloudflare.com) → API Tokens | **Reclassified 2026-09-03.** The registry listed it keyless; the live endpoint returns HTTP 400 `9106 Missing X-Auth-Key, X-Auth-Email or Authorization` without a token. |
+| **Global Fishing Watch** | Fishing effort, vessel events | [globalfishingwatch.org/our-apis](https://globalfishingwatch.org/our-apis/) | Handler exists in the private repo. |
+
+---
+
+## Free tier with a hard cap — watch the limit
+
+| Source | Limit | Consequence |
+|---|---|---|
+| **TomTom Traffic** | Request cap on free tier | Street-level congestion. Cap is per day — a 2-minute poll across many tiles burns it fast. |
+| **Sentinel Hub** | ~100 requests/month free | Effectively unusable at any real volume. Prefer Earth Search / CDSE. |
+| **N2YO** | Rate-limited | CelesTrak is keyless and better for bulk TLEs. |
+
+---
+
+## Paid — not in phase 1
+
+| Source | Cost model | What you lose without it |
+|---|---|---|
+| **Google Photorealistic 3D Tiles** | Per-request, scales with users | The photorealistic globe. **This is why gods-eye-view looks the way it does.** MapLibre + terrain is the free alternative and looks good, just not photoreal. |
+| **Shodan** | Per-query credits | Exposed-device search. Deferred anyway. |
+| **Planet / Maxar / commercial imagery** | Enterprise contracts | Sub-metre imagery. Not needed. |
+
+---
+
+## Dead endpoints — do not waste time
+
+| Source | Status | Checked |
+|---|---|---|
+| **Meteoalarm** legacy Atom feed | **404 Not Found.** European weather alerts are unavailable until a replacement endpoint is identified. NWS covers the US only, so there is currently no EU alert coverage. | 2026-09-03 |
+
+---
+
+## Configuration
+
+Read from environment variables. Never hardcode, never commit.
+
+```bash
+# .env — gitignored, never committed
+OPENSKY_CLIENT_ID=
+OPENSKY_CLIENT_SECRET=
+FIRMS_MAP_KEY=
+AISSTREAM_API_KEY=
+TOMTOM_API_KEY=
+CLOUDFLARE_API_TOKEN=
+```
+
+In Go, read them with a fallback and let a missing key **disable that feed rather than
+crash the server**:
+
+```go
+key := os.Getenv("FIRMS_MAP_KEY")
+if key == "" {
+    log.Warn("FIRMS_MAP_KEY not set — skipping firms feed")
+    // simply do not register the source
+} else {
+    reg.Add(feed.NewFIRMS(key))
+}
+```
+
+That pattern means a fresh clone runs with four working feeds and no configuration, and
+each key added lights up one more. It is also what the private repo now does after the
+credential purge.
+
+---
+
+## Rotation
+
+If a key ever reaches a commit, it is compromised — rotate it at the provider. Removing it
+from the working tree is not enough; `git filter-repo` is needed to purge history, and even
+then GitHub may retain unreferenced objects.
