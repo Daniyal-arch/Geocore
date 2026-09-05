@@ -22,17 +22,47 @@ import (
 // The `json:"..."` backtick string is a *struct tag*: metadata the encoding/json
 // package reads to decide key names. `omitempty` drops the field when it is zero.
 type Point struct {
-	ID    string         `json:"id"`
-	Lat   float64        `json:"lat"`
-	Lon   float64        `json:"lon"`
-	Label string         `json:"label,omitempty"`
+	ID    string  `json:"id"`
+	Lat   float64 `json:"lat"`
+	Lon   float64 `json:"lon"`
+	Label string  `json:"label,omitempty"`
 	// Alt is metres. A pointer (*float64) so that "no altitude" and "altitude 0"
 	// are different — a plain float64 cannot express "missing".
-	Alt   *float64       `json:"alt,omitempty"`
-	Time  time.Time      `json:"time"`
+	Alt  *float64  `json:"alt,omitempty"`
+	Time time.Time `json:"time"`
 	// Props carries whatever else the source has — magnitude, callsign, vessel
 	// type. `any` is Go 1.18+ shorthand for interface{}: a value of any type.
 	Props map[string]any `json:"props,omitempty"`
+}
+
+// Coord is a single [longitude, latitude] pair — GeoJSON order, longitude FIRST.
+type Coord [2]float64
+
+// Segment is one continuous run of coordinates.
+type Segment []Coord
+
+// Route is line geometry: a cable, a border, a shipping lane. Anything whose
+// shape is the information, which Point by definition cannot carry.
+//
+// WHY Segments AND NOT ONE FLAT PATH
+// A route is a LIST of separate runs, not one polyline, and joining them is a
+// real bug rather than a simplification. Submarine cables arrive as
+// MultiLineString precisely because they are pre-split where they cross the
+// antimeridian; concatenating the pieces draws a straight line back across the
+// entire planet. Anything Pacific-crossing shows this immediately.
+type Route struct {
+	ID       string         `json:"id"`
+	Label    string         `json:"label,omitempty"`
+	Segments []Segment      `json:"segments"`
+	Props    map[string]any `json:"props,omitempty"`
+}
+
+// Router is an OPTIONAL interface, in the same style as Timeouter: a Source
+// implements it only if it also produces line geometry. The poller checks for it
+// with a type assertion, so no existing source changes and nothing else needs to
+// know it exists.
+type Router interface {
+	FetchRoutes(ctx context.Context) ([]Route, error)
 }
 
 // Source is the contract every feed implements.

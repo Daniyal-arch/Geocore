@@ -47,12 +47,17 @@ type Store struct {
 	// trails is position history per source -> object id. Only feeds listed in
 	// TrailSources populate it; see trails.go for the bounding strategy.
 	trails map[string]trailsFor
+	// routes is line geometry per source. Separate from data because a route is
+	// not a point and squeezing one into the other is how you end up with a
+	// cable rendered as 40 disconnected dots.
+	routes map[string][]feed.Route
 }
 
 func New() *Store {
 	return &Store{
 		data:   make(map[string]Snapshot),
 		trails: make(map[string]trailsFor),
+		routes: make(map[string][]feed.Route),
 	}
 }
 
@@ -117,4 +122,21 @@ func (s *Store) All() map[string]Snapshot {
 		out[k] = v
 	}
 	return out
+}
+
+// SetRoutes replaces the line geometry for a source.
+func (s *Store) SetRoutes(source string, routes []feed.Route) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.routes[source] = routes
+}
+
+// Routes returns the line geometry for a source, or nil if it has none.
+//
+// The slice is returned as-is rather than copied: routes are replaced wholesale
+// by the poller and never mutated in place, so a reader can safely hold one.
+func (s *Store) Routes(source string) []feed.Route {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.routes[source]
 }

@@ -25,6 +25,7 @@ import (
 type Store interface {
 	Set(source string, points []Point)
 	SetErr(source string, err error)
+	SetRoutes(source string, routes []Route)
 }
 
 // Poller runs every source on its own schedule, forever, in the background.
@@ -195,5 +196,23 @@ func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) {
 	}
 
 	p.store.Set(src.Name(), points)
+
+	// A source that also produces line geometry gets a second call, on the same
+	// schedule. Its failure is logged but does NOT discard the points that just
+	// succeeded — a cable map with landing points and no routes is degraded; one
+	// with neither is broken.
+	if r, ok := src.(Router); ok {
+		routeCtx, cancel := context.WithTimeout(ctx, timeout)
+		routes, rerr := r.FetchRoutes(routeCtx)
+		cancel()
+		if rerr != nil {
+			log.Warn("route fetch failed", "err", rerr)
+		} else {
+			p.store.SetRoutes(src.Name(), routes)
+			log.Info("fetched", "points", len(points), "routes", len(routes), "took", elapsed)
+			return
+		}
+	}
+
 	log.Info("fetched", "points", len(points), "took", elapsed)
 }
