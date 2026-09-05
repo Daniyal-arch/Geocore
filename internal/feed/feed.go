@@ -1,0 +1,160 @@
+// Package feed defines what a data source IS, so that every source — aircraft,
+// ships, earthquakes, fires — looks identical to the rest of the program.
+//
+// GO CONCEPT: packages
+// A directory is a package. Files in it share a namespace. Anything starting with
+// a Capital letter is exported (visible to other packages); lowercase is private.
+// That is the whole visibility system — no public/private keywords.
+package feed
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"time"
+)
+
+// Point is one thing on the map. Every feed converts whatever shape its upstream
+// API returns into a slice of these, so the frontend only ever learns one format.
+//
+// GO CONCEPT: structs and tags
+// A struct is a plain group of fields — no inheritance, no constructors.
+// The `json:"..."` backtick string is a *struct tag*: metadata the encoding/json
+// package reads to decide key names. `omitempty` drops the field when it is zero.
+type Point struct {
+	ID    string         `json:"id"`
+	Lat   float64        `json:"lat"`
+	Lon   float64        `json:"lon"`
+	Label string         `json:"label,omitempty"`
+	// Alt is metres. A pointer (*float64) so that "no altitude" and "altitude 0"
+	// are different — a plain float64 cannot express "missing".
+	Alt   *float64       `json:"alt,omitempty"`
+	Time  time.Time      `json:"time"`
+	// Props carries whatever else the source has — magnitude, callsign, vessel
+	// type. `any` is Go 1.18+ shorthand for interface{}: a value of any type.
+	Props map[string]any `json:"props,omitempty"`
+}
+
+// Source is the contract every feed implements.
+//
+// GO CONCEPT: interfaces are implicit
+// Unlike Java or C#, you never write "implements Source". If a type has these
+// three methods, it *is* a Source. That is why adding a new feed later requires
+// touching no existing code — the compiler works it out.
+type Source interface {
+	// Name is the stable id used in URLs and the registry: "usgs_quakes".
+	Name() string
+
+	// Interval is how often the poller should call Fetch. Respect the upstream:
+	// USGS updates every ~5 min, FIRMS every ~3 h. Polling faster wastes both
+	// your quota and theirs, and gets you blocked.
+	Interval() time.Duration
+
+	// Fetch does one round-trip and returns the current points.
+	//
+	// GO CONCEPT: context.Context
+	// Always the first parameter, by convention. It carries cancellation and
+	// deadlines down a call chain. When the server shuts down, the context is
+	// cancelled and every in-flight HTTP request aborts instead of hanging.
+	//
+	// GO CONCEPT: multiple return values
+	// Go has no exceptions. Functions that can fail return (result, error) and
+	// the caller MUST deal with it. This is the single biggest habit shift.
+	Fetch(ctx context.Context) ([]Point, error)
+}
+
+// Timeouter is an OPTIONAL interface a Source may implement when the default
+// poll timeout is too short for it.
+//
+// GO CONCEPT: optional interfaces
+// Go has no optional methods, but you get the same effect by declaring a second
+// tiny interface and testing for it at the call site:
+//
+//	if t, ok := src.(Timeouter); ok { timeout = t.Timeout() }
+//
+// Sources that say nothing keep the default. Sources that need more just add a
+// Timeout() method — no existing code changes, no config, no base class. This
+// is how the standard library does it too (io.WriterTo, http.Flusher).
+//
+// GDACS is why this exists: it genuinely takes 35-38 s to respond, and the
+// poller's fixed 30 s deadline cancelled it on every single poll.
+type Timeouter interface {
+	Timeout() time.Duration
+}
+
+// Registry holds every source the program knows about.
+//
+// GO CONCEPT: slices
+// []Source is a slice — a growable view over an array. `append` returns a new
+// slice header, so you must assign the result back: s = append(s, x).
+type Registry struct {
+	sources []Source
+}
+
+// NewRegistry builds an empty registry.
+//
+// GO CONCEPT: constructors are just functions
+// There is no `new` keyword ceremony. By convention a constructor is named
+// NewX and returns *X (a pointer), so callers share one instance.
+func NewRegistry() *Registry {
+	return &Registry{}
+}
+
+// Add registers a source.
+//
+// GO CONCEPT: pointer receivers
+// `(r *Registry)` means this method is attached to Registry and receives a
+// pointer, so it can mutate r. A value receiver `(r Registry)` would mutate a
+// copy and silently do nothing — a classic beginner bug.
+func (r *Registry) Add(s Source) {
+	r.sources = append(r.sources, s)
+}
+
+// All returns every registered source.
+func (r *Registry) All() []Source {
+	return r.sources
+}
+
+// userAgent identifies this client to every upstream. Several providers block
+// unidentified or generic clients outright — Reddit returns 403 to anything it
+// does not recognise. Set it once, use it everywhere.
+const userAgent = "geocore/0.1 (+https://github.com/Daniyal-arch)"
+
+// feedTransport is shared by every source's http.Client.
+//
+// WHY THIS EXISTS: http.DefaultTransport CAPS TLS HANDSHAKES AT 10 SECONDS,
+// and that cap wins over the timeout you set on the Client. A source configured
+// with a 90 s budget still dies at 10 s with "net/http: TLS handshake timeout"
+// if the handshake is slow — which is exactly what blanked EONET, GDACS and
+// Launch Library during one congested minute. Because those three poll every
+// 15-60 minutes, a single unlucky handshake empties their layer for the best
+// part of an hour.
+//
+// This is the same shape of bug as the poller's context deadline overriding the
+// client timeout: an inner deadline nobody set silently beating the outer one
+// that was measured and chosen. Set it explicitly, once.
+//
+// One shared Transport rather than one each, so connections and DNS results
+// pool across sources instead of every feed reopening its own.
+var feedTransport = &http.Transport{
+	Proxy: http.ProxyFromEnvironment,
+	DialContext: (&net.Dialer{
+		Timeout:   15 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}).DialContext,
+	ForceAttemptHTTP2:     true,
+	MaxIdleConns:          100,
+	MaxIdleConnsPerHost:   4,
+	IdleConnTimeout:       90 * time.Second,
+	TLSHandshakeTimeout:   30 * time.Second,
+	ExpectContinueTimeout: 1 * time.Second,
+}
+
+// NewClient returns the HTTP client every source should use.
+//
+// The timeout is the whole request budget — connect, TLS, headers and body. Pick
+// it from what the upstream actually does: GDACS has been measured at 35-44 s,
+// most others answer in under 5 s.
+func NewClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: feedTransport}
+}
