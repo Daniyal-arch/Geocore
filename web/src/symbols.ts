@@ -98,11 +98,11 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [248, 113, 113],
     label: "Volcano alerts",
   },
-  cable_landings: {
+  submarine_cables: {
     icon: "cable",
     size: 20,
     color: [125, 211, 252],
-    label: "Cable landings",
+    label: "Submarine cables",
   },
   power_plants: {
     icon: "zap",
@@ -348,7 +348,7 @@ export function rangeFor(source: string, p: Point): number {
     }
 
     case "airports":
-    case "cable_landings":
+    case "submarine_cables":
       // Standing infrastructure: context once you are looking somewhere, never
       // a headline.
       return RANGE.LOCAL;

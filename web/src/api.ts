@@ -56,6 +56,27 @@ export interface TrailsResponse {
   trails: Trail[];
 }
 
+/** A [longitude, latitude] pair — GeoJSON order. */
+export type Coord = [number, number];
+
+/**
+ * Line geometry: a cable, a border, a lane. Segments are SEPARATE runs and must
+ * stay that way — a cable crossing the antimeridian arrives pre-split, and
+ * joining the pieces draws a line back across the planet.
+ */
+export interface Route {
+  id: string;
+  label?: string;
+  segments: Coord[][];
+  props?: Record<string, unknown>;
+}
+
+export interface RoutesResponse {
+  source: string;
+  count: number;
+  routes: Route[];
+}
+
 const BASE = "/api";
 
 async function get<T>(path: string): Promise<T> {
@@ -109,6 +130,29 @@ export async function getAllTrails(sources: string[]): Promise<Map<string, Trail
   });
   return out;
 }
+
+export const getRoutes = (source: string) =>
+  get<RoutesResponse>(`/feeds/${encodeURIComponent(source)}/routes`);
+
+/**
+ * Fetch line geometry for the feeds that have it.
+ *
+ * allSettled for the same reason as points: a failed route fetch must not blank
+ * the layers that loaded.
+ */
+export async function getAllRoutes(sources: string[]): Promise<Map<string, Route[]>> {
+  const results = await Promise.allSettled(sources.map(getRoutes));
+  const out = new Map<string, Route[]>();
+  results.forEach((r, i) => {
+    if (r.status === "fulfilled" && r.value.routes?.length) {
+      out.set(sources[i], r.value.routes);
+    }
+  });
+  return out;
+}
+
+/** Feeds that carry line geometry — must match the Router implementers in Go. */
+export const ROUTE_SOURCES = ["submarine_cables"];
 
 /** Feeds whose objects move — must match TrailSources in the Go store. */
 export const TRAIL_SOURCES = ["adsb_military", "satellites"];

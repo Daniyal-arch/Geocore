@@ -45,7 +45,7 @@ import {
 // Importing it here as well shipped the same 30 kB twice.
 
 import type { Billboard } from "cesium";
-import type { Point, Trail } from "./api";
+import type { Point, Route, Trail } from "./api";
 import { symbolFor, sizeFor, colorFor, rangeFor, RANGE } from "./symbols";
 import { billboardFor, BILLBOARD_PX, noseOffsetDeg, billboardCacheSize } from "./billboards";
 
@@ -84,6 +84,18 @@ const MAX_VISUAL_ALT = 2_400_000;
 
 const DEG = Math.PI / 180;
 
+/**
+ * Cables sit just above the ellipsoid, not on it.
+ *
+ * At exactly zero a polyline shares a plane with the globe surface and z-fights
+ * into a dashed, shimmering mess. Half a kilometre is invisible at any zoom this
+ * layer is read at and puts the line cleanly in front.
+ */
+const ROUTE_HEIGHT = 500;
+
+/** Used when a route carries no colour of its own. */
+const ROUTE_FALLBACK = Color.fromCssColorString("#7dd3fc");
+
 export interface Picked {
   source: string;
   point: Point;
@@ -95,6 +107,7 @@ export interface Scene {
   sync(
     data: Map<string, Point[]>,
     trails: Map<string, Trail[]>,
+    routes: Map<string, Route[]>,
     visible: Set<string>,
     exaggerate: boolean,
     /** Ignore the zoom tiering and draw every marker at every distance. */
@@ -361,6 +374,7 @@ export function createScene(container: HTMLElement): Scene {
   function sync(
     data: Map<string, Point[]>,
     trails: Map<string, Trail[]>,
+    routes: Map<string, Route[]>,
     visible: Set<string>,
     exaggerate: boolean,
     showAll: boolean,
@@ -374,6 +388,46 @@ export function createScene(container: HTMLElement): Scene {
     let markers = 0;
     ranges.length = 0;
     cullDirty = true;
+
+    /**
+     * ROUTES FIRST, so markers and trails draw over them.
+     *
+     * 728 cables share about 1,500 segments and 14,205 vertices. Each SEGMENT is
+     * its own polyline — never joined — because TeleGeography pre-splits cables
+     * at the antimeridian, and stitching the pieces back together draws a line
+     * straight across the planet.
+     *
+     * Colour comes from the dataset, one per cable. That is what makes the layer
+     * readable rather than a single tangle: where fifteen cables run the same
+     * corridor through the Red Sea, they separate.
+     */
+    for (const [source, list] of routes) {
+      if (!visible.has(source)) continue;
+      for (const route of list) {
+        const css = String(route.props?.color ?? "");
+        // Cesium throws on an unparseable colour string rather than degrading,
+        // so a missing or malformed value has to fall back explicitly.
+        let color: Color;
+        try {
+          color = css ? Color.fromCssColorString(css) : ROUTE_FALLBACK;
+        } catch {
+          color = ROUTE_FALLBACK;
+        }
+        if (!color) color = ROUTE_FALLBACK;
+
+        for (const seg of route.segments) {
+          if (seg.length < 2) continue;
+          polylines.add({
+            positions: seg.map(([lon, lat]) =>
+              Cartesian3.fromDegrees(lon, lat, ROUTE_HEIGHT),
+            ),
+            width: 1.4,
+            material: Material.fromType("Color", { color: color.withAlpha(0.85) }),
+            id: { source, route },
+          });
+        }
+      }
+    }
 
     for (const [source, points] of data) {
       if (!visible.has(source) || points.length === 0) continue;

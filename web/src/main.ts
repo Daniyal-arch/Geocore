@@ -5,8 +5,11 @@ import {
   getAllPoints,
   getAllTrails,
   TRAIL_SOURCES,
+  ROUTE_SOURCES,
+  getAllRoutes,
   type Point,
   type Trail,
+  type Route,
   type FeedStatus,
 } from "./api";
 import { SYMBOLS, DEFAULT_SYMBOL, symbolFor } from "./symbols";
@@ -18,6 +21,7 @@ const REFRESH_MS = 10_000;
 const state = {
   data: new Map<string, Point[]>(),
   trails: new Map<string, Trail[]>(),
+  routes: new Map<string, Route[]>(),
   visible: new Set<string>(),
   sources: [] as string[],
   /** True scale by default — Cesium's perspective camera shows real altitude. */
@@ -70,7 +74,14 @@ function dueSources(): string[] {
 const scene = createScene(document.getElementById("globe-root")!);
 
 function render() {
-  scene.sync(state.data, state.trails, state.visible, state.exaggerate, !state.declutter);
+  scene.sync(
+    state.data,
+    state.trails,
+    state.routes,
+    state.visible,
+    state.exaggerate,
+    !state.declutter,
+  );
   renderLegend();
   renderStats();
 }
@@ -297,6 +308,16 @@ async function refresh() {
 
     const wanted = state.sources.filter((s) => TRAIL_SOURCES.includes(s));
     const due = dueSources();
+
+    // Routes are fetched once. They belong to 24-hour catalogue layers and are
+    // by far the heaviest single payload here — 728 cables, 14,205 vertices.
+    const routeWanted = state.sources.filter(
+      (s) => ROUTE_SOURCES.includes(s) && !state.routes.has(s),
+    );
+    if (routeWanted.length) {
+      const r = await getAllRoutes(routeWanted);
+      for (const [src, list] of r) state.routes.set(src, list);
+    }
     const [pts, trails] = await Promise.all([
       getAllPoints(due),
       getAllTrails(wanted),
