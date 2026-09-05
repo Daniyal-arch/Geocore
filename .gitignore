@@ -1,0 +1,28 @@
+# secrets — never commit
+.env
+.env.local
+*.key
+*.pem
+
+# go build output
+/geocore
+/geocore.exe
+/bin/
+
+# go workspace
+go.work
+go.work.sum
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+cache/
+
+# frontend build + deps
+web/node_modules/
+web/dist/
+
+# runtime logs
+*.log
