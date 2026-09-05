@@ -45,6 +45,11 @@ type FeedSummary struct {
 	Count     int       `json:"count"      doc:"Points in the last snapshot" example:"128"`
 	UpdatedAt time.Time `json:"updated_at" doc:"When this feed last refreshed successfully"`
 	Error     string    `json:"error,omitempty" doc:"Last poll error, if the most recent refresh failed. Points may still be present but stale."`
+	// IntervalSeconds lets a client decide how often a feed is worth re-reading,
+	// instead of every client guessing. A catalogue on a 24 h cycle and aircraft
+	// on a 15 s cycle should obviously not be polled the same way, and only the
+	// server knows which is which.
+	IntervalSeconds int `json:"interval_seconds" doc:"How often this feed refreshes upstream. Clients should not re-fetch faster than this." example:"300"`
 }
 
 type listFeedsOutput struct {
@@ -93,7 +98,9 @@ type bboxInput struct {
 // ---------------------------------------------------------------------------
 
 // New builds the router with docs mounted at /docs.
-func New(s *store.Store) http.Handler {
+// intervals maps a source name to its poll cadence, so the API can tell clients
+// how often a feed is actually worth re-reading.
+func New(s *store.Store, intervals map[string]time.Duration) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
@@ -142,10 +149,11 @@ func New(s *store.Store) http.Handler {
 		out.Body.Feeds = make([]FeedSummary, 0, len(all))
 		for _, snap := range all {
 			out.Body.Feeds = append(out.Body.Feeds, FeedSummary{
-				Source:    snap.Source,
-				Count:     snap.Count,
-				UpdatedAt: snap.UpdatedAt,
-				Error:     snap.Err,
+				Source:          snap.Source,
+				Count:           snap.Count,
+				UpdatedAt:       snap.UpdatedAt,
+				Error:           snap.Err,
+				IntervalSeconds: int(intervals[snap.Source].Seconds()),
 			})
 		}
 		out.Body.Total = len(out.Body.Feeds)
