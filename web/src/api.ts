@@ -20,6 +20,8 @@ export interface FeedStatus {
   count: number;
   updated_at: string;
   error?: string;
+  /** How often the server refreshes this feed upstream, in seconds. */
+  interval_seconds?: number;
 }
 
 export interface FeedsResponse {

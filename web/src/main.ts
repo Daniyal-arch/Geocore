@@ -39,6 +39,34 @@ const state = {
 /** Sources we have listed at least once — so a user's "off" is not undone. */
 const seen = new Set<string>();
 
+/**
+ * When each source's points were last pulled.
+ *
+ * WHY NOT JUST REFETCH EVERYTHING EVERY TICK
+ * That is what this did, and it does not survive the data growing. The volcano
+ * catalogue refreshes upstream once a DAY and the cable landing points once a
+ * day; re-downloading 3,000 unchanging points every ten seconds is pure waste,
+ * and it gets worse with every static layer added.
+ *
+ * The server now advertises each feed's real cadence, so the client can respect
+ * it instead of guessing. Aircraft still come every tick; a catalogue comes when
+ * it actually changes.
+ */
+const lastPulled = new Map<string, number>();
+
+function dueSources(): string[] {
+  const now = Date.now();
+  return state.sources.filter((src) => {
+    // Never seen it: always pull, whatever the cadence.
+    if (!state.data.has(src)) return true;
+    const secs = state.feeds.get(src)?.interval_seconds ?? 0;
+    // Floor at the refresh tick — a feed faster than our own loop is simply
+    // pulled every loop.
+    const every = Math.max(REFRESH_MS, secs * 1000);
+    return now - (lastPulled.get(src) ?? 0) >= every;
+  });
+}
+
 const scene = createScene(document.getElementById("globe-root")!);
 
 function render() {
@@ -268,11 +296,18 @@ async function refresh() {
     else if (stale) setStatus(`${feeds.feeds.length - stale} live · ${stale} stale`, "warn");
 
     const wanted = state.sources.filter((s) => TRAIL_SOURCES.includes(s));
+    const due = dueSources();
     const [pts, trails] = await Promise.all([
-      getAllPoints(state.sources),
+      getAllPoints(due),
       getAllTrails(wanted),
     ]);
-    state.data = pts;
+    // MERGE, do not replace: only the due sources were fetched, and dropping
+    // the rest would blank every slow layer between its refreshes.
+    const now = Date.now();
+    for (const [src, points] of pts) {
+      state.data.set(src, points);
+      lastPulled.set(src, now);
+    }
     state.trails = trails;
 
     if (!state.sources.length) setStatus("no feeds — is the Go server running?", "err");
