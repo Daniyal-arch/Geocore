@@ -1,0 +1,247 @@
+// Package httpapi serves the store over HTTP, with auto-generated OpenAPI docs.
+//
+// WHY HUMA
+// You asked for the FastAPI experience — interactive docs generated from the
+// code, never hand-written and never stale. huma does exactly that: you declare
+// input and output as Go structs, and it derives the OpenAPI 3.1 schema,
+// request validation, and a docs UI from the type system.
+//
+// It sits ON TOP of chi rather than replacing it, so the router is still a plain
+// http.Handler and the whole standard-library ecosystem still applies.
+//
+//	FastAPI                      huma
+//	─────────────────────────    ───────────────────────────────
+//	Pydantic BaseModel           a Go struct with tags
+//	@app.get("/x")               huma.Register(api, huma.Operation{...})
+//	/docs (Swagger UI)           /docs (Stoplight Elements)
+//	/openapi.json                /openapi.json
+//	automatic validation         automatic validation from struct tags
+package httpapi
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humachi"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+
+	"geocore/internal/feed"
+	"geocore/internal/store"
+)
+
+// ---------------------------------------------------------------------------
+// Response types. These ARE the API documentation — huma reads the struct tags
+// and generates the schema, so the docs cannot drift from the implementation.
+//
+// `doc:` becomes the field description. `example:` populates the sample payload.
+// ---------------------------------------------------------------------------
+
+// FeedSummary describes one feed without its points.
+type FeedSummary struct {
+	Source    string    `json:"source"     doc:"Stable feed identifier"      example:"usgs_quakes"`
+	Count     int       `json:"count"      doc:"Points in the last snapshot" example:"128"`
+	UpdatedAt time.Time `json:"updated_at" doc:"When this feed last refreshed successfully"`
+	Error     string    `json:"error,omitempty" doc:"Last poll error, if the most recent refresh failed. Points may still be present but stale."`
+}
+
+type listFeedsOutput struct {
+	Body struct {
+		Feeds []FeedSummary `json:"feeds" doc:"Every registered feed"`
+		Total int           `json:"total" doc:"Number of registered feeds"`
+	}
+}
+
+type getFeedInput struct {
+	// `path:` binds the URL parameter. huma validates and documents it.
+	Source string `path:"source" doc:"Feed identifier from GET /feeds" example:"usgs_quakes"`
+}
+
+type getFeedOutput struct {
+	Body store.Snapshot
+}
+
+type getTrailsInput struct {
+	Source string `path:"source" doc:"Feed identifier. Only moving feeds have trails — currently adsb_military and satellites." example:"adsb_military"`
+}
+
+type getTrailsOutput struct {
+	Body struct {
+		Source string        `json:"source"`
+		Count  int           `json:"count"  doc:"Objects with a usable path (2+ positions)"`
+		Trails []store.Trail `json:"trails"`
+	}
+}
+
+type healthOutput struct {
+	Body struct {
+		Status string `json:"status" example:"ok"`
+		Feeds  int    `json:"feeds"  doc:"Feeds currently registered"`
+	}
+}
+
+type bboxInput struct {
+	Source string  `path:"source"  doc:"Feed identifier"`
+	MinLon float64 `query:"min_lon" doc:"Western edge"  example:"-10"`
+	MinLat float64 `query:"min_lat" doc:"Southern edge" example:"35"`
+	MaxLon float64 `query:"max_lon" doc:"Eastern edge"  example:"30"`
+	MaxLat float64 `query:"max_lat" doc:"Northern edge" example:"60"`
+}
+
+// ---------------------------------------------------------------------------
+
+// New builds the router with docs mounted at /docs.
+func New(s *store.Store) http.Handler {
+	r := chi.NewRouter()
+
+	r.Use(middleware.RequestID)
+	r.Use(middleware.RealIP)
+	r.Use(middleware.Recoverer) // a panic becomes a 500, not a dead process
+	r.Use(middleware.Timeout(15 * time.Second))
+	r.Use(cors)
+
+	cfg := huma.DefaultConfig("geocore", "0.1.0")
+	cfg.Info.Description = "Real-time geospatial feed service. Background pollers " +
+		"keep an in-memory store fresh; these endpoints read that store and never " +
+		"call upstream on your request."
+	// Stoplight Elements is huma's default docs UI, served at /docs.
+	cfg.DocsPath = "/docs"
+
+	api := humachi.New(r, cfg)
+
+	// -- health --------------------------------------------------------------
+	huma.Register(api, huma.Operation{
+		OperationID: "health",
+		Method:      http.MethodGet,
+		Path:        "/health",
+		Summary:     "Liveness check",
+		Description: "Reports whether the process is up. Deliberately does NOT " +
+			"report upstream health — conflating the two makes deploys flap.",
+		Tags: []string{"System"},
+	}, func(ctx context.Context, _ *struct{}) (*healthOutput, error) {
+		out := &healthOutput{}
+		out.Body.Status = "ok"
+		out.Body.Feeds = len(s.All())
+		return out, nil
+	})
+
+	// -- list feeds ----------------------------------------------------------
+	huma.Register(api, huma.Operation{
+		OperationID: "list-feeds",
+		Method:      http.MethodGet,
+		Path:        "/feeds",
+		Summary:     "List all feeds",
+		Description: "Counts and freshness for every feed, without the points, " +
+			"so a client can decide what to load.",
+		Tags: []string{"Feeds"},
+	}, func(ctx context.Context, _ *struct{}) (*listFeedsOutput, error) {
+		all := s.All()
+		out := &listFeedsOutput{}
+		out.Body.Feeds = make([]FeedSummary, 0, len(all))
+		for _, snap := range all {
+			out.Body.Feeds = append(out.Body.Feeds, FeedSummary{
+				Source:    snap.Source,
+				Count:     snap.Count,
+				UpdatedAt: snap.UpdatedAt,
+				Error:     snap.Err,
+			})
+		}
+		out.Body.Total = len(out.Body.Feeds)
+		return out, nil
+	})
+
+	// -- trails --------------------------------------------------------------
+	huma.Register(api, huma.Operation{
+		OperationID: "get-trails",
+		Method:      http.MethodGet,
+		Path:        "/feeds/{source}/trails",
+		Summary:     "Recent movement paths",
+		Description: "Position history for objects that move, built up from " +
+			"successive polls and held in memory only. Up to 40 positions per " +
+			"object, 600 objects per feed, dropped after 15 minutes of silence. " +
+			"Nothing is persisted — a restart clears all history. Feeds whose " +
+			"objects do not move (earthquakes, launch pads) return an empty list.",
+		Tags: []string{"Feeds"},
+	}, func(ctx context.Context, in *getTrailsInput) (*getTrailsOutput, error) {
+		if _, ok := s.Get(in.Source); !ok {
+			return nil, huma.Error404NotFound("unknown feed: " + in.Source)
+		}
+		trails := s.Trails(in.Source)
+		out := &getTrailsOutput{}
+		out.Body.Source = in.Source
+		out.Body.Trails = trails
+		out.Body.Count = len(trails)
+		return out, nil
+	})
+
+	// -- one feed ------------------------------------------------------------
+	huma.Register(api, huma.Operation{
+		OperationID: "get-feed",
+		Method:      http.MethodGet,
+		Path:        "/feeds/{source}",
+		Summary:     "Get one feed's points",
+		Description: "Latest snapshot. If `error` is set the points may be stale — " +
+			"a failed poll keeps the last good data rather than blanking the map.",
+		Tags: []string{"Feeds"},
+	}, func(ctx context.Context, in *getFeedInput) (*getFeedOutput, error) {
+		snap, ok := s.Get(in.Source)
+		if !ok {
+			// huma turns this into a documented 404 with a proper problem body.
+			return nil, huma.Error404NotFound("unknown feed: " + in.Source)
+		}
+		return &getFeedOutput{Body: snap}, nil
+	})
+
+	// -- bbox filter ---------------------------------------------------------
+	huma.Register(api, huma.Operation{
+		OperationID: "get-feed-bbox",
+		Method:      http.MethodGet,
+		Path:        "/feeds/{source}/bbox",
+		Summary:     "Get one feed's points inside a bounding box",
+		Description: "Server-side filter so a client rendering one region does not " +
+			"download the globe. Filtering happens in memory; it costs microseconds.",
+		Tags: []string{"Feeds"},
+	}, func(ctx context.Context, in *bboxInput) (*getFeedOutput, error) {
+		snap, ok := s.Get(in.Source)
+		if !ok {
+			return nil, huma.Error404NotFound("unknown feed: " + in.Source)
+		}
+		if in.MinLat >= in.MaxLat || in.MinLon >= in.MaxLon {
+			return nil, huma.Error422UnprocessableEntity(
+				"min_lat must be < max_lat and min_lon < max_lon")
+		}
+
+		kept := make([]feed.Point, 0, len(snap.Points))
+		for _, p := range snap.Points {
+			if p.Lat >= in.MinLat && p.Lat <= in.MaxLat &&
+				p.Lon >= in.MinLon && p.Lon <= in.MaxLon {
+				kept = append(kept, p)
+			}
+		}
+		snap.Points = kept
+		snap.Count = len(kept)
+		return &getFeedOutput{Body: snap}, nil
+	})
+
+	return r
+}
+
+// cors allows a browser on any origin to call this API.
+//
+// "*" is correct while everything served is public and unauthenticated. Add an
+// explicit allowlist the moment auth or cookies appear — browsers reject "*"
+// combined with credentials anyway.
+func cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
