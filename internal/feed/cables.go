@@ -9,21 +9,29 @@ import (
 	"time"
 )
 
-// Submarine cable landing points — where the internet comes ashore.
+// Submarine cables — the routes, and where they come ashore.
 //
-// TeleGeography's public map data. Landing points are the part of the submarine
-// cable network that fits Point: a specific place on a coast where one or more
-// cables terminate. The cable ROUTES are LineStrings and are not here — Point
-// cannot represent a route, and adding a geometry concept is tracked separately
-// in DATA.md.
+// TeleGeography's public map data, in two parts that belong to one layer:
 //
-// This layer is genuinely useful on its own. A cyclone bearing down on a landing
-// point, or an earthquake near one, is a connectivity story, and the landing
-// point is where that story is actually located.
+//	Fetch       -> 1,925 landing points, the places cables terminate
+//	FetchRoutes -> 728 cable routes, 14,205 vertices between them
+//
+// The routes are the point of this layer. A landing point says the internet
+// arrives at Marseille; the route says where it goes and which chokepoints it
+// crosses on the way, which is the part nobody can infer.
+//
+// EVERY CABLE ARRIVES AS MultiLineString, AND THE PIECES MUST STAY SEPARATE.
+// TeleGeography pre-splits each cable where it crosses the antimeridian, so a
+// trans-Pacific cable is two runs that happen to belong to the same name.
+// Concatenating them draws a straight line back across the whole planet — the
+// single most visible way to get this layer wrong.
 //
 // NOTE THE HOST. The TeleGeography GitHub raw paths that older projects use now
-// return 404; the live site's API still serves this. Verified: 361 KB GeoJSON.
-const cableLandingURL = "https://www.submarinecablemap.com/api/v3/landing-point/landing-point-geo.json"
+// return 404; the live site's API still serves both files.
+const (
+	cableLandingURL = "https://www.submarinecablemap.com/api/v3/landing-point/landing-point-geo.json"
+	cableRouteURL   = "https://www.submarinecablemap.com/api/v3/cable/cable-geo.json"
+)
 
 type CableLandings struct {
 	client *http.Client
@@ -33,7 +41,7 @@ func NewCableLandings() *CableLandings {
 	return &CableLandings{client: NewClient(60 * time.Second)}
 }
 
-func (c *CableLandings) Name() string { return "cable_landings" }
+func (c *CableLandings) Name() string { return "submarine_cables" }
 
 // Standing infrastructure, not an event stream. A landing point is commissioned
 // once and sits there for decades.
@@ -110,4 +118,89 @@ func (c *CableLandings) Fetch(ctx context.Context) ([]Point, error) {
 	}
 
 	return points, nil
+}
+
+type cableRouteResponse struct {
+	Features []struct {
+		Properties struct {
+			ID    string `json:"id"`
+			Name  string `json:"name"`
+			Color string `json:"color"`
+		} `json:"properties"`
+		Geometry struct {
+			Type string `json:"type"`
+			// MultiLineString: a list of runs, each a list of [lon, lat].
+			Coordinates [][][]float64 `json:"coordinates"`
+		} `json:"geometry"`
+	} `json:"features"`
+}
+
+// FetchRoutes satisfies the optional Router interface.
+func (c *CableLandings) FetchRoutes(ctx context.Context) ([]Route, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cableRouteURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("cables: build route request: %w", err)
+	}
+	req.Header.Set("User-Agent", userAgent)
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("cables: route request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("cables: routes status %d", resp.StatusCode)
+	}
+
+	var out cableRouteResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("cables: decode routes: %w", err)
+	}
+
+	routes := make([]Route, 0, len(out.Features))
+
+	for _, f := range out.Features {
+		if f.Geometry.Type != "MultiLineString" {
+			continue
+		}
+
+		segs := make([]Segment, 0, len(f.Geometry.Coordinates))
+		for _, run := range f.Geometry.Coordinates {
+			// A run of one vertex is not a line and Cesium rejects it.
+			if len(run) < 2 {
+				continue
+			}
+			seg := make(Segment, 0, len(run))
+			for _, xy := range run {
+				if len(xy) < 2 {
+					continue
+				}
+				seg = append(seg, Coord{xy[0], xy[1]})
+			}
+			if len(seg) >= 2 {
+				segs = append(segs, seg)
+			}
+		}
+		if len(segs) == 0 {
+			continue
+		}
+
+		routes = append(routes, Route{
+			ID:       "cable-" + f.Properties.ID,
+			Label:    f.Properties.Name,
+			Segments: segs,
+			Props: map[string]any{
+				// The dataset ships a colour per cable, and using it is what
+				// makes 728 overlapping routes readable rather than a single
+				// tangle — neighbouring cables on the same corridor separate.
+				"color": f.Properties.Color,
+			},
+		})
+	}
+
+	if len(routes) == 0 {
+		return nil, fmt.Errorf("cables: parsed 0 usable routes")
+	}
+	return routes, nil
 }
