@@ -7,12 +7,14 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,6 +24,9 @@ import (
 )
 
 func main() {
+	// Before anything reads a key. Real environment variables still win.
+	loadDotEnv(".env")
+
 	// slog is the standard structured logger (Go 1.21+). JSON output so logs are
 	// queryable once deployed; swap for TextHandler while developing locally.
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
@@ -57,6 +62,13 @@ func main() {
 	reg.Add(feed.NewCableLandings()) // cable landing points, 24 h    (TeleGeography)
 	reg.Add(feed.NewPowerPlants())   // power plants, 24 h            (WRI, >=500 MW + all nuclear)
 	reg.Add(feed.NewAirports())      // large airports, 24 h          (OurAirports)
+
+	// --- keyed sources -------------------------------------------------------
+	// Each returns nil without its credential, and Registry.Add ignores a nil
+	// source. A missing key therefore removes one layer and changes nothing
+	// else: the server starts, the other feeds poll, and no branch is needed
+	// here to describe what is absent.
+	reg.Add(feed.NewFIRMS(os.Getenv("FIRMS_MAP_KEY"))) // global active fires, 1 h
 
 	// The API advertises each feed's cadence so clients can stop re-fetching a
 	// 24-hour catalogue every ten seconds.
@@ -123,4 +135,42 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// loadDotEnv reads KEY=VALUE lines from a .env file into the process environment.
+//
+// Deliberately hand-rolled rather than pulling in a dependency: it is twenty
+// lines, and a public repo should not acquire a module to parse an ini file.
+//
+// REAL ENVIRONMENT WINS OVER THE FILE. A value already exported — by a
+// container runtime, a CI secret store, a systemd unit — is never overwritten by
+// a stray .env left in the working directory. Getting this precedence backwards
+// is how a developer laptop's key ends up used in production.
+//
+// A missing file is not an error. Deployments set real environment variables and
+// have no .env at all.
+func loadDotEnv(path string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		v = strings.Trim(strings.TrimSpace(v), `"'`)
+		if k == "" || os.Getenv(k) != "" {
+			continue
+		}
+		_ = os.Setenv(k, v)
+	}
 }

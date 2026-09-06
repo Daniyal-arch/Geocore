@@ -30,11 +30,19 @@ type VolcanoAlerts struct {
 }
 
 func NewVolcanoAlerts() *VolcanoAlerts {
-	return &VolcanoAlerts{client: NewClient(30 * time.Second)}
+	// Sized for the worst case, not the normal one: the alert list itself is
+	// 3 KB and answers in under three seconds, but if this feed is the first to
+	// need the GVP index it also pays for a 2.4 MB catalogue fetch.
+	return &VolcanoAlerts{client: NewClient(150 * time.Second)}
 }
 
 func (v *VolcanoAlerts) Name() string            { return "usgs_volcano_alerts" }
 func (v *VolcanoAlerts) Interval() time.Duration { return 15 * time.Minute }
+
+// Timeout covers the lazy catalogue load described in Fetch. The poller's 30 s
+// default would kill the very first poll of the day, which is the one that
+// usually has to build the index.
+func (v *VolcanoAlerts) Timeout() time.Duration { return 180 * time.Second }
 
 type volcanoAlert struct {
 	VNum        string `json:"vnum"`
@@ -69,12 +77,12 @@ func (v *VolcanoAlerts) Fetch(ctx context.Context) ([]Point, error) {
 		return nil, fmt.Errorf("volcano alerts: decode: %w", err)
 	}
 
-	index := getGVPIndex()
-	if index == nil {
-		// The catalogue has not been fetched yet. Failing loudly beats emitting
-		// alerts at (0,0) in the Gulf of Guinea — the classic null-island bug,
-		// which looks like real data and is not.
-		return nil, fmt.Errorf("volcano alerts: GVP catalogue not loaded yet, cannot place %d alerts", len(out))
+	// Loads the catalogue itself if no other feed has yet. Alerts have no
+	// coordinates of their own, and placing them at (0,0) — null island, in the
+	// Gulf of Guinea — would look like real data and be worse than an error.
+	index, err := ensureGVPIndex(ctx, v.client)
+	if err != nil {
+		return nil, fmt.Errorf("volcano alerts: cannot place %d alerts: %w", len(out), err)
 	}
 
 	points := make([]Point, 0, len(out))

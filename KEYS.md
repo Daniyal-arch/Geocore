@@ -12,6 +12,40 @@ keeps the project runnable by anyone who clones it.
 
 ---
 
+## Status — what is held, what is still needed
+
+Updated 2026-09-06.
+
+**Held and wired in** (`.env`, gitignored):
+
+| Key | Powers | State |
+|---|---|---|
+| `FIRMS_MAP_KEY` | `firms_fires` — global active fires | **live**, 11,433 detections |
+| `GFW_API_KEY` | Global Forest Watch — deforestation alerts | held, not yet wired |
+| `AISSTREAM_API_KEY` | Live vessel positions | held; needs WebSocket plumbing first |
+
+> **All three arrived through a chat transcript and should be rotated.** The GFW
+> token's payload also names the `Taiyo` application — the same one whose
+> credentials were purged from this repository's history — and it does not expire
+> until 2036.
+
+**Still needed, in the order they would pay off:**
+
+| Key | Unlocks | Effort once held |
+|---|---|---|
+| `OPENSKY_CLIENT_ID` / `_SECRET` | **All** civil aircraft, not just the ~150 military ones `adsb_military` sees | Small — one REST source, but OAuth2 token refresh is new plumbing |
+| `EARTHDATA_*` | Sentinel-1 SAR, OPERA flood/deformation products | Archive phase; heavy processing |
+| `CDSE_*` | Sentinel-2 optical imagery | Archive phase |
+| `ACLED_*` | Armed conflict events | Small; weekly cadence suits an archive layer better than a live feed |
+| `CLOUDFLARE_API_TOKEN` | Internet outage detection by country | Small; the registry wrongly listed this as keyless |
+| `TOMTOM_API_KEY` | Street-level traffic | Small, but the free daily cap makes a global poll impractical |
+
+**Explicitly not needed:** every source now live runs keyless except FIRMS.
+That is 16 of 17 feeds with no credential at all, which is the property worth
+protecting as more are added.
+
+---
+
 ## Free, worth getting
 
 | Source | Unlocks | Where | Notes |

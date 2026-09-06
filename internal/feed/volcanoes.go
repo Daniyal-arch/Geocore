@@ -167,3 +167,32 @@ func (v *Volcanoes) Fetch(ctx context.Context) ([]Point, error) {
 
 	return points, nil
 }
+
+// ensureGVPIndex loads the catalogue index if nothing has populated it yet.
+//
+// WHY THIS IS NOT JUST A READ
+// usgs_volcano_alerts cannot place its alerts without this index, and the two
+// feeds poll independently: GVP runs on a 24-hour timer and takes ~20 seconds to
+// pull 2.4 MB, while the alerts feed runs every 15 minutes. At boot the alerts
+// feed usually asks first, finds nothing, and then reports "upstream down" for a
+// full 15 minutes over a race it has no way to see.
+//
+// Making the dependency self-sufficient removes the ordering question entirely:
+// whoever needs the index first pays for it, and the answer is cached for
+// everyone. No poll ordering, no startup sequencing, no shared scheduler.
+func ensureGVPIndex(ctx context.Context, client *http.Client) (map[string][2]float64, error) {
+	if idx := getGVPIndex(); idx != nil {
+		return idx, nil
+	}
+
+	v := &Volcanoes{client: client}
+	if _, err := v.Fetch(ctx); err != nil {
+		return nil, fmt.Errorf("load GVP index: %w", err)
+	}
+
+	idx := getGVPIndex()
+	if idx == nil {
+		return nil, fmt.Errorf("GVP index still empty after a successful fetch")
+	}
+	return idx, nil
+}

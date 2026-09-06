@@ -136,7 +136,19 @@ func NewRegistry() *Registry {
 // `(r *Registry)` means this method is attached to Registry and receives a
 // pointer, so it can mutate r. A value receiver `(r Registry)` would mutate a
 // copy and silently do nothing — a classic beginner bug.
+// Add registers a source. A nil source is skipped, which is how a feed that
+// needs an absent API key removes itself.
+//
+// GO TRAP: THIS ONLY WORKS IF THE CONSTRUCTOR RETURNS THE INTERFACE TYPE.
+// A constructor declared as `func NewX() *X` returning nil, passed here, arrives
+// as a NON-NIL interface holding a nil pointer — `s == nil` is false, the source
+// is registered, and it panics later inside Fetch. Constructors for keyed
+// sources therefore return Source, not *X, so `return nil` is a true nil
+// interface. This is the single most common way Go code gets nil wrong.
 func (r *Registry) Add(s Source) {
+	if s == nil {
+		return
+	}
 	r.sources = append(r.sources, s)
 }
 

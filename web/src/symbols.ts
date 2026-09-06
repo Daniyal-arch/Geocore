@@ -86,6 +86,15 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [239, 120, 90],
     label: "Volcanoes",
   },
+  firms_fires: {
+    icon: "flame",
+    size: 20,
+    // Hotter hue than the NIFC incident layer. The two overlap over the western
+    // US and must not read as one dataset: FIRMS is a satellite pixel that was
+    // warm, NIFC is an incident someone has opened a ticket for.
+    color: [255, 138, 60],
+    label: "Active fires (global)",
+  },
   nifc_wildfires: {
     icon: "flame",
     size: 26,
@@ -159,6 +168,12 @@ export function symbolFor(source: string, p?: Point): Symbol {
 
 /** Size scaled by magnitude/intensity where the feed carries one. */
 export function sizeFor(source: string, p: Point, base: number): number {
+  if (source === "firms_fires") {
+    const frp = Number(p.props?.frp ?? 0);
+    // Log scale: FRP spans roughly 0.5 to 2,000 MW, so a linear ramp would make
+    // every ordinary burn invisible next to one refinery flare.
+    if (frp > 0) return Math.max(13, Math.min(40, base * (1 + Math.log10(frp) * 0.55)));
+  }
   if (source === "usgs_quakes") {
     const m = Number(p.props?.magnitude ?? 0);
     if (Number.isFinite(m) && m > 0) {
@@ -352,6 +367,19 @@ export function rangeFor(source: string, p: Point): number {
       // Standing infrastructure: context once you are looking somewhere, never
       // a headline.
       return RANGE.LOCAL;
+
+    case "firms_fires": {
+      /**
+       * FRP — fire radiative power, in megawatts — is the only honest way to
+       * rank 11,000 thermal anomalies. Most of them are agricultural burns of a
+       * few megawatts that nobody would call news; the tail is genuine.
+       */
+      const frp = Number(p.props?.frp ?? 0);
+      if (frp >= 100) return RANGE.ALWAYS;
+      if (frp >= 25) return RANGE.CONTINENTAL;
+      if (frp >= 5) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
 
     case "gvp_volcanoes":
       /**
