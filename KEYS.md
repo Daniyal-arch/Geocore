@@ -22,7 +22,9 @@ Updated 2026-09-06.
 |---|---|---|
 | `FIRMS_MAP_KEY` | `firms_fires` — global active fires | **live**, 11,433 detections |
 | `GFW_API_KEY` | **Global Fishing Watch** — AIS gaps, encounters, loitering | **live** |
-| `AISSTREAM_API_KEY` | Live vessel positions | held; needs WebSocket plumbing first |
+| `AISSTREAM_API_KEY` | Live vessel positions | **live**, ~9,000 tracked |
+| `TOMTOM_API_KEY` | Street traffic | held, not yet wired |
+| `ACLED_USERNAME`/`_PASSWORD` | Armed conflict events | **blocked upstream** — see below |
 
 > **All three arrived through a chat transcript and should be rotated.** The
 > Global Fishing Watch token's payload also names the `Taiyo` application — the same one whose
@@ -36,9 +38,23 @@ Updated 2026-09-06.
 | `OPENSKY_CLIENT_ID` / `_SECRET` | **All** civil aircraft, not just the ~150 military ones `adsb_military` sees | Small — one REST source, but OAuth2 token refresh is new plumbing |
 | `EARTHDATA_*` | Sentinel-1 SAR, OPERA flood/deformation products | Archive phase; heavy processing |
 | `CDSE_*` | Sentinel-2 optical imagery | Archive phase |
-| `ACLED_*` | Armed conflict events | Small; weekly cadence suits an archive layer better than a live feed |
 | `CLOUDFLARE_API_TOKEN` | Internet outage detection by country | Small; the registry wrongly listed this as keyless |
 | `TOMTOM_API_KEY` | Street-level traffic | Small, but the free daily cap makes a global poll impractical |
+
+### ACLED is blocked on an account entitlement, not on code
+
+There is **no static API key**. You POST username and password to
+`https://acleddata.com/oauth/token` and receive a Bearer token that **expires in
+24 hours**, plus a refresh token — so any client must manage refresh itself.
+
+That part works: the token issues with HTTP 200. But `GET /api/acled/read` then
+returns **403 `{"message":"Access denied"}`**, which means API access has not
+been granted to the account. It is a separate entitlement, requested through
+myACLED; organisations needing more than the base tier email ACLED directly.
+
+**Nothing in this repo can work around it**, and the source is deliberately not
+written until it can be verified against real data — the verify-first rule has
+caught six schema traps on this project so far.
 
 **Explicitly not needed:** every source now live runs keyless except FIRMS.
 That is 16 of 17 feeds with no credential at all, which is the property worth

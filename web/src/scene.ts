@@ -486,7 +486,6 @@ export function createScene(container: HTMLElement): Scene {
       // ---- trails ----------------------------------------------------------
       const tr = trails.get(source);
       if (tr && l.polylines) {
-        const mat = lineMaterial(base.color, 0.28);
         for (const t of tr) {
           if (t.path.length < 2) continue;
           l.polylines.add({
@@ -494,14 +493,17 @@ export function createScene(container: HTMLElement): Scene {
               Cartesian3.fromDegrees(tp.lon, tp.lat, heightOf(tp.alt, exaggerate)),
             ),
             width: 1.5,
-            material: mat,
+            // A FRESH MATERIAL PER POLYLINE — never hoisted out of this loop.
+            // Cesium destroys a polyline's material when the polyline is
+            // removed, so one Material shared across a collection is dead for
+            // every other holder the moment the first is destroyed.
+            material: lineMaterial(base.color, 0.28),
           });
         }
       }
 
       // ---- satellite tethers ------------------------------------------------
       if (source === "satellites" && l.polylines) {
-        const mat = lineMaterial(base.color, 0.14);
         for (const p of points) {
           if (p.alt == null) continue;
           l.polylines.add({
@@ -510,7 +512,7 @@ export function createScene(container: HTMLElement): Scene {
               Cartesian3.fromDegrees(p.lon, p.lat, heightOf(p.alt, exaggerate)),
             ],
             width: 1,
-            material: mat,
+            material: lineMaterial(base.color, 0.14),
           });
         }
       }
