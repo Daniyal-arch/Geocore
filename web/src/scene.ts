@@ -148,6 +148,13 @@ export interface Scene {
   onError(cb: (message: string) => void): void;
   /** Switch to the next basemap; returns the one now showing. */
   nextBasemap(): Basemap;
+  /**
+   * Draw one layer in full detail, with icons and no distance tiering.
+   * Pass an empty array to clear. Only one layer is ever in detail at a time.
+   */
+  setDetail(source: string | null, points: Point[], exaggerate: boolean): void;
+  /** The camera's current view bounds, for a bbox request. */
+  viewBounds(): { minLon: number; minLat: number; maxLon: number; maxLat: number } | null;
   /** Register a raster overlay. Added hidden; toggle with showOverlay. */
   addOverlay(id: string, url: string, maxZoom: number, credit: string): void;
   showOverlay(id: string, on: boolean): void;
@@ -905,9 +912,78 @@ export function createScene(container: HTMLElement): Scene {
     if (l) l.show = on;
   }
 
+  /**
+   * THE DETAIL LAYER: one source, drawn properly, for the current view.
+   *
+   * The main layers are deliberately thinned — a whole-globe view cannot show
+   * 12,000 fires or 9,000 vessels and still be read. This is the escape hatch:
+   * pick one layer, and it is fetched by bounding box and drawn with real icons,
+   * sub-type colouring and no significance cut.
+   *
+   * ONE AT A TIME, ON PURPOSE. A button that did this for every layer at once
+   * would pull every source's full extent on every camera move, which is the
+   * behaviour we just spent a refactor removing.
+   */
+  const detail = scene.primitives.add(new BillboardCollection({ scene })) as BillboardCollection;
+  let detailSource: string | null = null;
+
+  function setDetail(source: string | null, points: Point[], exaggerate: boolean) {
+    detail.removeAll();
+    detailSource = source;
+    if (!source) return;
+
+    for (const p of points) {
+      if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
+      const sym = symbolFor(source, p);
+      const color = colorFor(source, p, sym.color);
+      const bb = detail.add({
+        position: Cartesian3.fromDegrees(p.lon, p.lat, heightOf(p.alt, exaggerate)),
+        heightReference: (p.alt ?? 0) <= 0 ? CLAMPED : HeightReference.NONE,
+        scale: sizeFor(source, p, sym.size) / BILLBOARD_PX,
+        horizontalOrigin: HorizontalOrigin.CENTER,
+        verticalOrigin: VerticalOrigin.CENTER,
+        // NO distanceDisplayCondition. That is the whole point of this layer.
+        id: { source, point: p } as Picked,
+      });
+      bb.setImage(`${sym.icon}|${color.join(",")}`, billboardFor(sym.icon, color));
+
+      if (sym.rotates) {
+        // Course over ground beats heading for a ship: heading is where the bow
+        // points, course is where it is actually going, and for a vessel being
+        // set by current the two differ visibly.
+        const t = Number(p.props?.course ?? p.props?.track ?? p.props?.heading ?? NaN);
+        if (Number.isFinite(t)) {
+          bb.alignedAxis = northAt(p.lat, p.lon);
+          bb.rotation = -(t - noseOffsetDeg(sym.icon)) * DEG;
+        }
+      }
+    }
+  }
+
+  /**
+   * The lon/lat box the camera can currently see.
+   *
+   * Returns null when the globe's limb is in view — at that point the "view" is
+   * most of a hemisphere, a rectangle is a poor description of it, and a bbox
+   * query would ask for more than the detail layer is meant to draw.
+   */
+  function viewBounds() {
+    const rect = scene.camera.computeViewRectangle(Ellipsoid.WGS84);
+    if (!rect) return null;
+    const d = 180 / Math.PI;
+    return {
+      minLon: rect.west * d,
+      minLat: rect.south * d,
+      maxLon: rect.east * d,
+      maxLat: rect.north * d,
+    };
+  }
+
   return {
     viewer,
     sync,
+    setDetail,
+    viewBounds,
     addOverlay,
     showOverlay,
     setRoutes,

@@ -217,8 +217,52 @@ const EONET_MAP: Array<[RegExp, string, [number, number, number]]> = [
   [/dust|haze|wind/i, "wind", [200, 190, 140]],
 ];
 
+/**
+ * Sub-types within a layer.
+ *
+ * A layer is rarely one kind of thing. AIS carries cargo ships, tankers,
+ * trawlers, tugs and warships under one feed; a quake feed carries everything
+ * from a tremor to a disaster. Collapsing those to one symbol throws away the
+ * distinction that makes the layer worth looking at.
+ *
+ * Keyed on a property the SOURCE already provides, never inferred from the
+ * label — see the volcano-alert join for why name matching is a trap.
+ */
+const SUBTYPES: Record<string, { prop: string; map: Record<string, Partial<Symbol>> }> = {
+  ais_vessels: {
+    prop: "ship_type",
+    map: {
+      cargo: { color: [125, 211, 252], label: "Cargo" },
+      tanker: { color: [251, 146, 60], label: "Tanker" },
+      fishing: { color: [134, 239, 172], label: "Fishing" },
+      passenger: { color: [244, 114, 182], label: "Passenger" },
+      tug: { color: [253, 224, 71], label: "Tug" },
+      military: { color: [248, 113, 113], label: "Military" },
+      "law enforcement": { color: [248, 113, 113], label: "Law enforcement" },
+      "search and rescue": { color: [255, 255, 255], label: "Search and rescue" },
+      "high-speed craft": { color: [167, 139, 250], label: "High-speed craft" },
+      "port service": { color: [148, 163, 184], label: "Port service" },
+      pleasure: { color: [196, 181, 253], label: "Pleasure craft" },
+    },
+  },
+};
+
+/** The sub-type breakdown for a layer, for the detail legend. */
+export function subtypesFor(source: string): { prop: string; keys: string[] } | null {
+  const st = SUBTYPES[source];
+  return st ? { prop: st.prop, keys: Object.keys(st.map) } : null;
+}
+
 export function symbolFor(source: string, p?: Point): Symbol {
   const base = SYMBOLS[source] ?? DEFAULT_SYMBOL;
+
+  const st = SUBTYPES[source];
+  if (st && p) {
+    const key = String(p.props?.[st.prop] ?? "");
+    const hit = st.map[key];
+    if (hit) return { ...base, ...hit };
+  }
+
   if (source !== "nasa_eonet" || !p) return base;
 
   const cat = String(p.props?.category ?? p.props?.categories ?? p.label ?? "");

@@ -60,6 +60,15 @@ type vessel struct {
 	sog      float64 // speed over ground, knots; -1 when unavailable
 	navStat  int
 	seen     time.Time
+
+	// From ShipStaticData, a DIFFERENT AIS message on a different cadence.
+	// Positions arrive every few seconds; static data every six minutes. A
+	// vessel therefore has a position long before it has a type, and these
+	// fields stay zero until its first static broadcast is heard.
+	shipType    int
+	callSign    string
+	destination string
+	lengthM     int
 }
 
 type Vessels struct {
@@ -140,6 +149,21 @@ type aisFrame struct {
 			NavigationalStatus int     `json:"NavigationalStatus"`
 			Valid              bool    `json:"Valid"`
 		} `json:"PositionReport"`
+		ShipStaticData struct {
+			UserID      uint32 `json:"UserID"`
+			Name        string `json:"Name"`
+			CallSign    string `json:"CallSign"`
+			Destination string `json:"Destination"`
+			ImoNumber   int    `json:"ImoNumber"`
+			Type        int    `json:"Type"`
+			Dimension   struct {
+				A int `json:"A"`
+				B int `json:"B"`
+				C int `json:"C"`
+				D int `json:"D"`
+			} `json:"Dimension"`
+			Valid bool `json:"Valid"`
+		} `json:"ShipStaticData"`
 	} `json:"Message"`
 	MetaData struct {
 		MMSI     uint32 `json:"MMSI"`
@@ -164,8 +188,11 @@ func (v *Vessels) stream(ctx context.Context) error {
 	sub := map[string]any{
 		"APIKey": v.key,
 		// Whole world. AISStream requires at least one bounding box.
-		"BoundingBoxes":      [][][]float64{{{-90, -180}, {90, 180}}},
-		"FilterMessageTypes": []string{"PositionReport"},
+		"BoundingBoxes": [][][]float64{{{-90, -180}, {90, 180}}},
+		// BOTH message types. Position tells you where a ship is; static data
+		// tells you WHAT IT IS — type, call sign, destination, hull dimensions —
+		// and they are separate AIS messages on very different cadences.
+		"FilterMessageTypes": []string{"PositionReport", "ShipStaticData"},
 	}
 	payload, err := json.Marshal(sub)
 	if err != nil {
@@ -201,6 +228,34 @@ func (v *Vessels) stream(ctx context.Context) error {
 		if f.Error != "" {
 			return fmt.Errorf("server: %s", f.Error)
 		}
+		// STATIC DATA MERGES INTO AN EXISTING VESSEL, it does not create one.
+		// A ship whose type we know but whose position we have never heard
+		// cannot be drawn, and inventing a position for it is worse than
+		// omitting it.
+		if f.MessageType == "ShipStaticData" {
+			sd := f.Message.ShipStaticData
+			mmsi := sd.UserID
+			if mmsi == 0 {
+				mmsi = f.MetaData.MMSI
+			}
+			if mmsi == 0 || !sd.Valid {
+				continue
+			}
+			v.mu.Lock()
+			if existing, ok := v.ships[mmsi]; ok {
+				existing.shipType = sd.Type
+				existing.callSign = strings.TrimSpace(sd.CallSign)
+				existing.destination = strings.TrimSpace(sd.Destination)
+				// Dimension A+B is bow-to-stern: the overall length in metres.
+				existing.lengthM = sd.Dimension.A + sd.Dimension.B
+				if existing.name == "" {
+					existing.name = strings.TrimSpace(sd.Name)
+				}
+			}
+			v.mu.Unlock()
+			continue
+		}
+
 		// The first frame back is a SubscriptionConfirmation, not a position.
 		if f.MessageType != "PositionReport" {
 			continue
@@ -248,6 +303,19 @@ func (v *Vessels) stream(ctx context.Context) error {
 		}
 
 		v.mu.Lock()
+		// CARRY THE STATIC FIELDS FORWARD. A position report arrives every few
+		// seconds and carries none of them; replacing the record wholesale would
+		// erase the ship's type moments after learning it, and it would only
+		// come back on the next six-minute static broadcast.
+		if prev, ok := v.ships[mmsi]; ok {
+			sh.shipType = prev.shipType
+			sh.callSign = prev.callSign
+			sh.destination = prev.destination
+			sh.lengthM = prev.lengthM
+			if sh.name == "" {
+				sh.name = prev.name
+			}
+		}
 		v.ships[mmsi] = sh
 		v.frames++
 		if time.Since(lastSweep) > time.Minute {
@@ -337,6 +405,19 @@ func (v *Vessels) Fetch(ctx context.Context) ([]Point, error) {
 		if st, ok := aisNavStatus[s.navStat]; ok {
 			props["status"] = st
 		}
+		if s.shipType > 0 {
+			props["ship_type"] = aisShipCategory(s.shipType)
+			props["ship_type_code"] = s.shipType
+		}
+		if s.callSign != "" {
+			props["call_sign"] = s.callSign
+		}
+		if s.destination != "" {
+			props["destination"] = s.destination
+		}
+		if s.lengthM > 0 {
+			props["length_m"] = s.lengthM
+		}
 
 		name := s.name
 		if name == "" {
@@ -369,4 +450,38 @@ var aisNavStatus = map[int]string{
 	6: "aground",
 	7: "fishing",
 	8: "under way (sailing)",
+}
+
+// aisShipCategory folds the AIS ship-type code into something a person reads.
+//
+// The codes are BANDED, not enumerated: 70-79 are all cargo variants, 80-89 all
+// tankers, differing only in what hazardous cargo they declare. Rendering the
+// raw number would show "71" where "cargo" is the whole of the useful content,
+// and there are ninety-nine of them.
+func aisShipCategory(code int) string {
+	switch {
+	case code == 30:
+		return "fishing"
+	case code == 31 || code == 32 || code == 52:
+		return "tug"
+	case code == 35:
+		return "military"
+	case code == 55:
+		return "law enforcement"
+	case code == 51:
+		return "search and rescue"
+	case code == 36 || code == 37:
+		return "pleasure"
+	case code >= 40 && code <= 49:
+		return "high-speed craft"
+	case code == 50 || code == 53:
+		return "port service"
+	case code >= 60 && code <= 69:
+		return "passenger"
+	case code >= 70 && code <= 79:
+		return "cargo"
+	case code >= 80 && code <= 89:
+		return "tanker"
+	}
+	return "other"
 }

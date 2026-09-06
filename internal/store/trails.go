@@ -168,4 +168,14 @@ func (s *Store) Trails(source string) []Trail {
 var TrailSources = map[string]bool{
 	"adsb_military": true,
 	"satellites":    true,
+	// Vessels earn a trail because a ship's PAST is most of its meaning: a
+	// fishing vessel working a grid, a tanker holding station, a hull that
+	// turned toward a cable route. A single dot cannot show any of that.
+	//
+	// GFW publishes proper vessel tracks and our token is refused them
+	// (403 on public-global-all-tracks), so these are built here from
+	// successive AIS positions instead. maxTracked caps it at 600 of the
+	// ~9,000 vessels — the most recently heard — which is why the trail layer
+	// is a sample rather than a fleet history.
+	"ais_vessels": true,
 }

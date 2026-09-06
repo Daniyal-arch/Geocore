@@ -149,6 +149,23 @@ export async function getAllTrails(sources: string[]): Promise<Map<string, Trail
   return out;
 }
 
+/**
+ * Points inside a bounding box, filtered SERVER-SIDE.
+ *
+ * This is what makes a per-layer detail view affordable. The whole-layer
+ * endpoint returns 12,000 fires or 9,000 vessels regardless of where you are
+ * looking; this returns only what is on screen, so the browser can afford to
+ * draw all of it properly instead of a thinned sample.
+ */
+export const getBbox = (
+  source: string,
+  b: { minLon: number; minLat: number; maxLon: number; maxLat: number },
+) =>
+  get<PointsResponse>(
+    `/feeds/${encodeURIComponent(source)}/bbox` +
+      `?min_lon=${b.minLon}&min_lat=${b.minLat}&max_lon=${b.maxLon}&max_lat=${b.maxLat}`,
+  );
+
 export const getRoutes = (source: string) =>
   get<RoutesResponse>(`/feeds/${encodeURIComponent(source)}/routes`);
 
@@ -173,4 +190,4 @@ export async function getAllRoutes(sources: string[]): Promise<Map<string, Route
 export const ROUTE_SOURCES = ["submarine_cables"];
 
 /** Feeds whose objects move — must match TrailSources in the Go store. */
-export const TRAIL_SOURCES = ["adsb_military", "satellites"];
+export const TRAIL_SOURCES = ["adsb_military", "satellites", "ais_vessels"];

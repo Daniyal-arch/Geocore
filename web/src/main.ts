@@ -8,6 +8,7 @@ import {
   TRAIL_SOURCES,
   ROUTE_SOURCES,
   getAllRoutes,
+  getBbox,
   type Point,
   type Trail,
   type Route,
@@ -33,6 +34,8 @@ const state = {
   stamps: new Map<string, string>(),
   overlays: [] as Overlay[],
   overlaysOn: new Set<string>(),
+  /** The one layer currently drawn in full detail, if any. */
+  detail: null as string | null,
   /** Latest per-feed status from /feeds, for counts and error badges. */
   feeds: new Map<string, FeedStatus>(),
 };
@@ -170,8 +173,33 @@ function renderLegend() {
 
     row.onclick = () => {
       on ? state.visible.delete(source) : state.visible.add(source);
+      // Turning a layer off also drops it out of detail — a detail view of a
+      // hidden layer is a contradiction the user cannot see or undo.
+      if (!state.visible.has(source) && state.detail === source) setDetail(null);
       render();
     };
+
+    /**
+     * The per-layer detail control.
+     *
+     * Every layer is thinned at globe view, so each one needs its own way to
+     * say "show me all of this, here". Deliberately NOT one global button: that
+     * would pull every source's full extent at once, which is exactly the load
+     * that made this slow.
+     */
+    const zoomBtn = document.createElement("span");
+    zoomBtn.className = `detail${state.detail === source ? " active" : ""}`;
+    zoomBtn.textContent = "◎";
+    zoomBtn.title =
+      state.detail === source
+        ? "Showing every point in view. Click to stop."
+        : "Show every point of this layer in the current view";
+    zoomBtn.onclick = (e) => {
+      e.stopPropagation();
+      setDetail(state.detail === source ? null : source);
+    };
+    row.appendChild(zoomBtn);
+
     legendEl.appendChild(row);
   }
 
@@ -216,6 +244,65 @@ baseBtn.onclick = () => {
   baseBtn.textContent = scene.nextBasemap().label;
 };
 
+
+/**
+ * Switch the detail layer, then load it for the current view.
+ *
+ * Fetching by bounding box is what makes this affordable: the server returns
+ * only what is on screen, so drawing all of it with real icons costs about what
+ * one thinned global layer used to.
+ */
+async function setDetail(source: string | null) {
+  state.detail = source;
+  if (!source) {
+    scene.setDetail(null, [], state.exaggerate);
+    renderLegend();
+    renderStats();
+    return;
+  }
+  state.visible.add(source);
+  await loadDetail();
+  renderLegend();
+}
+
+let detailBusy = false;
+
+async function loadDetail() {
+  const source = state.detail;
+  if (!source) return;
+  // One request in flight at a time. Dragging the globe fires camera-settled
+  // repeatedly, and without this the last drag wins the race unpredictably.
+  if (detailBusy) return;
+
+  const b = scene.viewBounds();
+  if (!b) {
+    // Whole-limb view: a rectangle does not describe it, and the answer would
+    // be the entire layer. Say so rather than silently showing nothing.
+    setStatus("zoom in to load full detail", "warn");
+    scene.setDetail(source, [], state.exaggerate);
+    renderStats();
+    return;
+  }
+
+  detailBusy = true;
+  try {
+    const res = await getBbox(source, b);
+    scene.setDetail(source, res.points ?? [], state.exaggerate);
+    const sym = SYMBOLS[source] ?? DEFAULT_SYMBOL;
+    setStatus(`${sym.label}: ${(res.count ?? 0).toLocaleString()} in view`, "ok");
+  } catch (err) {
+    console.error("[detail]", err);
+    setStatus("detail load failed", "err");
+  } finally {
+    detailBusy = false;
+  }
+  renderStats();
+}
+
+// Reload the detail layer when the camera settles somewhere new.
+scene.onCameraChange(() => {
+  if (state.detail) void loadDetail();
+});
 
 function renderStats() {
   let total = 0;
