@@ -38,10 +38,18 @@ const (
 	// short window would show a thin and misleadingly quiet ocean.
 	gfwWindow = 7 * 24 * time.Hour
 
-	// Per request. The API rejects `limit` without `offset`, and 27,076
-	// encounters were logged in ten days — this layer is a SAMPLE of recent
-	// activity, not a census, and says so in the docs.
+	// Per PAGE. The API rejects `limit` without `offset`.
 	gfwLimit = 500
+
+	// Total pages to walk. 27,076 encounters and 8,444 gaps were logged in a
+	// ten-day window, so a single 500-row page was showing under 2% of the
+	// encounter feed and calling it the ocean.
+	//
+	// Capped rather than exhaustive: pulling 27,000 events every six hours is
+	// neither kind to a free research API nor useful on a globe. Six pages is
+	// 3,000 events — enough that the picture is representative, and the layer
+	// reports the true total so the sampling is visible rather than implied.
+	gfwMaxPages = 6
 )
 
 // GFWEvents serves one event dataset. Two are registered; the shape is identical
@@ -126,6 +134,45 @@ type gfwEventsResponse struct {
 }
 
 func (g *GFWEvents) Fetch(ctx context.Context) ([]Point, error) {
+	var all []Point
+	total := 0
+
+	for page := 0; page < gfwMaxPages; page++ {
+		batch, reported, err := g.fetchPage(ctx, page*gfwLimit)
+		if err != nil {
+			// A failed page after the first is not fatal: better a partial layer
+			// than none. The first page failing is a real failure.
+			if page == 0 {
+				return nil, err
+			}
+			break
+		}
+		total = reported
+		all = append(all, batch...)
+		// Short page means the window is exhausted.
+		if len(batch) < gfwLimit {
+			break
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+
+	if len(all) == 0 {
+		return nil, fmt.Errorf("gfw %s: no events in the last %d days", g.name, int(gfwWindow.Hours()/24))
+	}
+
+	// Say how much of the window this is. A layer showing 3,000 of 27,076
+	// encounters should not look like it is showing all of them.
+	if total > len(all) {
+		for i := range all {
+			all[i].Props["sampled_of"] = total
+		}
+	}
+	return all, nil
+}
+
+func (g *GFWEvents) fetchPage(ctx context.Context, offset int) ([]Point, int, error) {
 	now := time.Now().UTC()
 
 	q := url.Values{}
@@ -138,11 +185,11 @@ func (g *GFWEvents) Fetch(ctx context.Context) ([]Point, error) {
 	// OFFSET IS MANDATORY WHENEVER LIMIT IS SENT. Omitting it returns 422 with
 	// "If you send the limit property then the offset property is required",
 	// which reads like an auth problem if you are not looking closely.
-	q.Set("offset", "0")
+	q.Set("offset", fmt.Sprint(offset))
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, gfwEventsURL+"?"+q.Encode(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("gfw %s: build request: %w", g.name, err)
+		return nil, 0, fmt.Errorf("gfw %s: build request: %w", g.name, err)
 	}
 	// Bearer, not a bare key header. A plain `x-api-key` gets 401 here.
 	req.Header.Set("Authorization", "Bearer "+g.token)
@@ -150,7 +197,7 @@ func (g *GFWEvents) Fetch(ctx context.Context) ([]Point, error) {
 
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("gfw %s: request: %w", g.name, err)
+		return nil, 0, fmt.Errorf("gfw %s: request: %w", g.name, err)
 	}
 	defer resp.Body.Close()
 
@@ -159,12 +206,12 @@ func (g *GFWEvents) Fetch(ctx context.Context) ([]Point, error) {
 		// missing offset) and the status alone does not. Never include the URL:
 		// it is clean here, but the header is not, and this is the function most
 		// likely to be copied for the next authenticated source.
-		return nil, fmt.Errorf("gfw %s: status %d", g.name, resp.StatusCode)
+		return nil, 0, fmt.Errorf("gfw %s: status %d", g.name, resp.StatusCode)
 	}
 
 	var out gfwEventsResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, fmt.Errorf("gfw %s: decode: %w", g.name, err)
+		return nil, 0, fmt.Errorf("gfw %s: decode: %w", g.name, err)
 	}
 
 	points := make([]Point, 0, len(out.Entries))
@@ -224,10 +271,7 @@ func (g *GFWEvents) Fetch(ctx context.Context) ([]Point, error) {
 		})
 	}
 
-	if len(points) == 0 {
-		return nil, fmt.Errorf("gfw %s: no events in the last %d days", g.name, int(gfwWindow.Hours()/24))
-	}
-	return points, nil
+	return points, out.Total, nil
 }
 
 // flexFloat decodes a number that may or may not be quoted.

@@ -15,7 +15,16 @@ import {
   type Overlay,
   type FeedStatus,
 } from "./api";
-import { SYMBOLS, DEFAULT_SYMBOL, symbolFor } from "./symbols";
+import {
+  SYMBOLS,
+  DEFAULT_SYMBOL,
+  symbolFor,
+  setLayerStyle,
+  getLayerStyle,
+  styleableProps,
+  categoriesOf,
+  CATEGORY_PALETTE,
+} from "./symbols";
 import { billboardFor, blankIcons, ICON_NAMES } from "./billboards";
 import { createScene, ALT_EXAGGERATION, type Picked } from "./scene";
 
@@ -36,6 +45,10 @@ const state = {
   overlaysOn: new Set<string>(),
   /** The one layer currently drawn in full detail, if any. */
   detail: null as string | null,
+  /** Which layer's options panel is open. */
+  expanded: null as string | null,
+  /** Bumped per source when its styling changes, to force a rebuild. */
+  styleRev: new Map<string, number>(),
   /** Latest per-feed status from /feeds, for counts and error badges. */
   feeds: new Map<string, FeedStatus>(),
 };
@@ -74,7 +87,14 @@ function dueSources(): string[] {
 const scene = createScene(document.getElementById("globe-root")!);
 
 function render() {
-  scene.sync(state.data, state.trails, state.visible, state.exaggerate, state.stamps);
+  // The stamp folds in the style revision: a layer restyled by the viewer has
+  // not changed upstream, so without this the rebuild would be skipped and the
+  // new colours would never appear.
+  const stamps = new Map<string, string>();
+  for (const [src, st] of state.stamps) {
+    stamps.set(src, `${st}|s${state.styleRev.get(src) ?? 0}`);
+  }
+  scene.sync(state.data, state.trails, state.visible, state.exaggerate, stamps);
   renderLegend();
   renderStats();
 }
@@ -179,28 +199,21 @@ function renderLegend() {
       render();
     };
 
-    /**
-     * The per-layer detail control.
-     *
-     * Every layer is thinned at globe view, so each one needs its own way to
-     * say "show me all of this, here". Deliberately NOT one global button: that
-     * would pull every source's full extent at once, which is exactly the load
-     * that made this slow.
-     */
-    const zoomBtn = document.createElement("span");
-    zoomBtn.className = `detail${state.detail === source ? " active" : ""}`;
-    zoomBtn.textContent = "◎";
-    zoomBtn.title =
-      state.detail === source
-        ? "Showing every point in view. Click to stop."
-        : "Show every point of this layer in the current view";
-    zoomBtn.onclick = (e) => {
+    // A disclosure, not a mystery glyph. The previous control was a bare ◎
+    // that gave no clue what it did or that colours were configurable at all.
+    const more = document.createElement("span");
+    more.className = `more${state.expanded === source ? " open" : ""}`;
+    more.textContent = state.expanded === source ? "▾" : "▸";
+    more.title = "Layer options: colour by, key, load all in view";
+    more.onclick = (e) => {
       e.stopPropagation();
-      setDetail(state.detail === source ? null : source);
+      state.expanded = state.expanded === source ? null : source;
+      renderLegend();
     };
-    row.appendChild(zoomBtn);
+    row.appendChild(more);
 
     legendEl.appendChild(row);
+    if (state.expanded === source) legendEl.appendChild(layerPanel(source));
   }
 
   // Raster layers last, under a divider. They behave differently enough from
@@ -303,6 +316,103 @@ async function loadDetail() {
 scene.onCameraChange(() => {
   if (state.detail) void loadDetail();
 });
+
+/**
+ * The per-layer options panel.
+ *
+ * Answers the two questions a coloured map always raises and rarely answers:
+ * what do these colours mean, and can I colour by something else?
+ */
+function layerPanel(source: string): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "lpanel";
+
+  const points = state.data.get(source) ?? [];
+  const props = styleableProps(points);
+  const current = getLayerStyle(source)?.prop ?? "";
+
+  // --- colour by -----------------------------------------------------------
+  const row = document.createElement("div");
+  row.className = "lrow";
+  const lab = document.createElement("span");
+  lab.textContent = "colour by";
+  row.appendChild(lab);
+
+  const sel = document.createElement("select");
+  const none = document.createElement("option");
+  none.value = "";
+  none.textContent = "severity (default)";
+  sel.appendChild(none);
+  for (const pr of props) {
+    const o = document.createElement("option");
+    o.value = pr;
+    o.textContent = pr.replace(/_/g, " ");
+    if (pr === current) o.selected = true;
+    sel.appendChild(o);
+  }
+  if (!props.length) {
+    none.textContent = "no categories in this layer";
+    sel.disabled = true;
+  }
+  sel.onchange = () => {
+    applyStyle(source, sel.value);
+  };
+  row.appendChild(sel);
+  box.appendChild(row);
+
+  // --- the key -------------------------------------------------------------
+  const style = getLayerStyle(source);
+  if (style) {
+    const cats = categoriesOf(points, style.prop);
+    for (const c of cats) {
+      const item = document.createElement("div");
+      item.className = "lkey";
+      const sw = document.createElement("span");
+      sw.className = "lsw";
+      const col = style.colors.get(c.value) ?? [120, 132, 148];
+      sw.style.background = `rgb(${col.join(",")})`;
+      item.appendChild(sw);
+      const t = document.createElement("span");
+      t.className = "lkt";
+      t.textContent = c.value;
+      item.appendChild(t);
+      const n = document.createElement("span");
+      n.className = "lkn";
+      n.textContent = c.count.toLocaleString();
+      item.appendChild(n);
+      box.appendChild(item);
+    }
+  }
+
+  // --- full detail ---------------------------------------------------------
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = `lfull${state.detail === source ? " on" : ""}`;
+  btn.textContent =
+    state.detail === source ? "showing all in view — click to stop" : "show all in view";
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    void setDetail(state.detail === source ? null : source);
+  };
+  box.appendChild(btn);
+
+  return box;
+}
+
+/** Assign a palette to the discovered categories and rebuild the layer. */
+function applyStyle(source: string, prop: string) {
+  if (!prop) {
+    setLayerStyle(source, null);
+  } else {
+    const cats = categoriesOf(state.data.get(source) ?? [], prop);
+    const colors = new Map<string, [number, number, number]>();
+    cats.forEach((c, i) => colors.set(c.value, CATEGORY_PALETTE[i % CATEGORY_PALETTE.length]));
+    setLayerStyle(source, { prop, colors });
+  }
+  state.styleRev.set(source, (state.styleRev.get(source) ?? 0) + 1);
+  render();
+  if (state.detail === source) void loadDetail();
+}
 
 function renderStats() {
   let total = 0;

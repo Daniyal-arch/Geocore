@@ -61,7 +61,10 @@ export const SYMBOLS: Record<string, Symbol> = {
   },
   gfw_ais_gaps: {
     defaultOn: true,
-    icon: "triangle-alert",
+    // A vessel that stopped transmitting. A warning triangle said "something is
+    // wrong here" — true of half the layers on this globe. A struck-through
+    // signal says WHAT is wrong, which is the whole content of the event.
+    icon: "wifi-off",
     size: 24,
     // Amber, not the disaster red — this is suspicious, not catastrophic.
     color: [252, 211, 77],
@@ -69,16 +72,22 @@ export const SYMBOLS: Record<string, Symbol> = {
   },
   gfw_encounters: {
     defaultOn: true,
-    icon: "circle-dot",
+    // Two vessels meeting. A dot cannot say "two of something came together";
+    // opposed arrows can.
+    icon: "arrow-left-right",
     size: 20,
     color: [196, 181, 253],
     label: "Encounters at sea",
   },
   ais_vessels: {
     defaultOn: true,
-    dense: true,
+    // NOT dense any more. Ten thousand identical dots is a scatter plot of
+    // where AIS receivers are, not a picture of shipping — and it threw away
+    // the type and heading that make a vessel legible. Icons cost more, and the
+    // per-source rebuild plus the range tiering below is what pays for them.
     icon: "ship",
-    size: 16,
+    rotates: true,
+    size: 17,
     color: [125, 211, 252],
     label: "Vessels (AIS)",
   },
@@ -306,11 +315,73 @@ export function sizeFor(source: string, p: Point, base: number): number {
  * Cesium's texture atlas, so a continuous gradient would mean one texture per
  * earthquake. Six magnitude buckets read the same and cost six textures.
  */
+/**
+ * User-chosen categorical styling, per layer.
+ *
+ * WHY THIS IS NOT A FIXED TABLE
+ * Every layer carries properties the designer did not anticipate: vessels have
+ * flag, destination and status as well as type; quakes have magnitude bands and
+ * a reporting agency; gaps have flag and whether the silence was deliberate.
+ * Pre-deciding one of those is guessing which question the viewer has.
+ *
+ * So the categories are DISCOVERED from the data that actually arrived, and the
+ * viewer picks the property. This registry is what colorFor consults; an empty
+ * entry means fall back to the layer's own severity rules.
+ */
+export interface LayerStyle {
+  prop: string;
+  colors: Map<string, [number, number, number]>;
+}
+
+const activeStyles = new Map<string, LayerStyle>();
+
+export function setLayerStyle(source: string, style: LayerStyle | null) {
+  if (style) activeStyles.set(source, style);
+  else activeStyles.delete(source);
+}
+
+export function getLayerStyle(source: string): LayerStyle | undefined {
+  return activeStyles.get(source);
+}
+
+/**
+ * A categorical palette that stays distinguishable on satellite imagery.
+ *
+ * Chosen for separation at small size against blue-green-brown, which rules out
+ * mid-greens and navies however pretty they look on white.
+ */
+export const CATEGORY_PALETTE: Array<[number, number, number]> = [
+  [56, 189, 248],
+  [251, 146, 60],
+  [163, 230, 53],
+  [244, 114, 182],
+  [253, 224, 71],
+  [167, 139, 250],
+  [45, 212, 191],
+  [248, 113, 113],
+  [226, 232, 240],
+  [251, 191, 36],
+  [129, 140, 248],
+  [134, 239, 172],
+];
+
 export function colorFor(
   source: string,
   p: Point,
   base: [number, number, number],
 ): [number, number, number] {
+  // A viewer-chosen category wins over every built-in severity rule. They asked
+  // a specific question; answering a different one would be worse than useless.
+  const style = activeStyles.get(source);
+  if (style) {
+    const v = p.props?.[style.prop];
+    const hit = style.colors.get(String(v ?? ""));
+    if (hit) return hit;
+    // Values outside the shown categories are greyed rather than recoloured, so
+    // "other" reads as other instead of impersonating a category.
+    return [120, 132, 148];
+  }
+
   if (source === "gdacs_disasters") {
     const lvl = String(p.props?.alert_level ?? "").toLowerCase();
     if (lvl === "red") return [239, 68, 68];
@@ -474,6 +545,24 @@ export function rangeFor(source: string, p: Point): number {
       // a headline.
       return RANGE.LOCAL;
 
+    case "ais_vessels": {
+      /**
+       * Ten thousand vessels cannot all be drawn at globe view, so the question
+       * is which ones earn the distance — and tonnage is the honest answer.
+       * A 300 m tanker is infrastructure; a 12 m pleasure craft is not.
+       *
+       * Length is only known once a vessel's six-minute static broadcast has
+       * been heard, so untyped vessels fall to LOCAL rather than being hidden
+       * outright. They surface as soon as they identify themselves.
+       */
+      const len = Number(p.props?.length_m ?? 0);
+      const type = String(p.props?.ship_type ?? "");
+      if (type === "military" || type === "law enforcement") return RANGE.CONTINENTAL;
+      if (len >= 200) return RANGE.CONTINENTAL;
+      if (len >= 100) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
     case "gfw_ais_gaps":
       // GFW's own judgement that the silence was deliberate is the whole
       // signal. A gap in a genuine coverage hole is housekeeping; a vessel
@@ -544,4 +633,52 @@ export function rangeFor(source: string, p: Point): number {
     default:
       return RANGE.CONTINENTAL;
   }
+}
+
+/**
+ * Which properties of a layer are worth colouring by, found from the data.
+ *
+ * A property qualifies if it is present on a reasonable share of points and has
+ * FEW ENOUGH DISTINCT VALUES to be a legend rather than a list — colouring by
+ * vessel name would produce ten thousand categories and no information.
+ */
+export function styleableProps(points: Point[]): string[] {
+  if (!points.length) return [];
+  const sample = points.length > 2000 ? points.slice(0, 2000) : points;
+  const seen = new Map<string, Set<string>>();
+
+  for (const p of sample) {
+    for (const [k, v] of Object.entries(p.props ?? {})) {
+      if (v == null || typeof v === "object") continue;
+      let set = seen.get(k);
+      if (!set) seen.set(k, (set = new Set()));
+      // Stop counting past the useful ceiling — a high-cardinality field like a
+      // vessel name would otherwise build a ten-thousand-entry set per refresh.
+      if (set.size <= 40) set.add(String(v));
+    }
+  }
+
+  return [...seen.entries()]
+    .filter(([, set]) => set.size >= 2 && set.size <= 20)
+    .map(([k]) => k)
+    .sort();
+}
+
+/** Distinct values of a property, most common first, with counts. */
+export function categoriesOf(
+  points: Point[],
+  prop: string,
+  limit = 12,
+): Array<{ value: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const p of points) {
+    const v = p.props?.[prop];
+    if (v == null || v === "") continue;
+    const key = String(v);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([value, count]) => ({ value, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, limit);
 }

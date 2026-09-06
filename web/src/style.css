@@ -147,16 +147,51 @@ html, body {
   font-family: var(--mono); font-size: 9px; font-style: normal;
   letter-spacing: .06em; color: var(--accent); opacity: .75;
 }
-/* Per-layer "show everything here" control. Dim until hovered so the panel
-   still reads as a list of layers rather than a grid of buttons. */
-.detail {
-  font-size: 13px; line-height: 1; padding: 2px 3px; border-radius: 3px;
-  color: var(--muted); opacity: .35; flex: none;
-  transition: opacity .12s, color .12s;
+/* Disclosure caret for a layer's options. Dim until hovered so the panel still
+   reads as a list of layers rather than a grid of controls. */
+.more {
+  font-size: 10px; line-height: 1; padding: 3px 2px; flex: none;
+  color: var(--muted); opacity: .4; transition: opacity .12s, color .12s;
 }
-.legend-row:hover .detail { opacity: .8; }
-.detail:hover { color: var(--accent); opacity: 1; }
-.detail.active { color: var(--accent); opacity: 1; text-shadow: 0 0 8px currentColor; }
+.legend-row:hover .more { opacity: .85; }
+.more:hover, .more.open { color: var(--accent); opacity: 1; }
+
+/* The options panel: colour-by, the key, and full detail. */
+.lpanel {
+  padding: 8px 12px 10px 42px;
+  background: rgba(255,255,255,.03);
+  border-bottom: 1px solid var(--line);
+}
+.lrow { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+.lrow span {
+  font-family: var(--mono); font-size: 9px; letter-spacing: .1em;
+  text-transform: uppercase; color: var(--muted);
+}
+.lpanel select {
+  flex: 1; min-width: 0;
+  font-family: var(--sans); font-size: 11.5px;
+  background: rgba(10,14,18,.9); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 2px; padding: 3px 5px;
+}
+.lpanel select:disabled { color: var(--muted); }
+
+.lkey { display: flex; align-items: center; gap: 7px; padding: 1.5px 0; }
+.lsw { width: 9px; height: 9px; border-radius: 2px; flex: none; }
+.lkt { flex: 1; font-size: 11px; text-transform: capitalize; }
+.lkn {
+  font-family: var(--mono); font-size: 10px; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lfull {
+  width: 100%; margin-top: 8px; padding: 5px 8px;
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: .07em;
+  text-transform: uppercase; cursor: pointer;
+  background: rgba(34,211,238,.08); color: var(--accent);
+  border: 1px solid rgba(34,211,238,.28); border-radius: 2px;
+}
+.lfull:hover { background: rgba(34,211,238,.16); }
+.lfull.on { background: rgba(34,211,238,.22); border-color: var(--accent); }
 
 .cnt {
   font-family: var(--mono); font-size: 11px; color: var(--muted);

@@ -28,6 +28,8 @@ import dropletsSvg from "./icons/droplets.svg?raw";
 import snowflakeSvg from "./icons/snowflake.svg?raw";
 import windSvg from "./icons/wind.svg?raw";
 import shipSvg from "./icons/ship.svg?raw";
+import wifiOffSvg from "./icons/wifi-off.svg?raw";
+import arrowLeftRightSvg from "./icons/arrow-left-right.svg?raw";
 import cableSvg from "./icons/cable.svg?raw";
 import zapSvg from "./icons/zap.svg?raw";
 import towerSvg from "./icons/tower-control.svg?raw";
