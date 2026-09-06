@@ -3,7 +3,9 @@ package feed
 // Raster overlays — the third kind of layer, after points and routes.
 //
 // WHY SOME DATA CANNOT BE POINTS OR ROUTES
-// Global Forest Watch publishes deforestation alerts at 10 m resolution
+// Global Forest Watch (no relation to the Global FISHING Watch credential in
+// .env — different organisation, and this endpoint needs no credential at all)
+// publishes deforestation alerts at 10 m resolution
 // worldwide. As points that is tens of millions of records for a single day,
 // which no browser will draw and no API should serve. But it is already
 // rendered, tiled and updated daily by the publisher — so the useful thing to
@@ -31,7 +33,7 @@ type Overlay struct {
 
 // Overlays returns the raster layers this server knows about.
 //
-// GFW's tile endpoint takes NO API KEY, even though its data API does. The 307
+// The tile endpoint takes NO API KEY. The 307
 // it returns redirects to a dated version path (v20260906 today), so the client
 // must follow redirects — which browsers do for images without being asked.
 func Overlays() []Overlay {

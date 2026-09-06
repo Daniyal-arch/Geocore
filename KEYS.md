@@ -21,11 +21,11 @@ Updated 2026-09-06.
 | Key | Powers | State |
 |---|---|---|
 | `FIRMS_MAP_KEY` | `firms_fires` — global active fires | **live**, 11,433 detections |
-| `GFW_API_KEY` | Global Forest Watch — deforestation alerts | held, not yet wired |
+| `GFW_API_KEY` | **Global Fishing Watch** — AIS gaps, encounters, loitering | **live** |
 | `AISSTREAM_API_KEY` | Live vessel positions | held; needs WebSocket plumbing first |
 
-> **All three arrived through a chat transcript and should be rotated.** The GFW
-> token's payload also names the `Taiyo` application — the same one whose
+> **All three arrived through a chat transcript and should be rotated.** The
+> Global Fishing Watch token's payload also names the `Taiyo` application — the same one whose
 > credentials were purged from this repository's history — and it does not expire
 > until 2036.
 

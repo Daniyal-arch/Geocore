@@ -59,6 +59,21 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Military aircraft",
     rotates: true,
   },
+  gfw_ais_gaps: {
+    defaultOn: true,
+    icon: "triangle-alert",
+    size: 24,
+    // Amber, not the disaster red — this is suspicious, not catastrophic.
+    color: [252, 211, 77],
+    label: "Vessels gone dark",
+  },
+  gfw_encounters: {
+    defaultOn: true,
+    icon: "circle-dot",
+    size: 20,
+    color: [196, 181, 253],
+    label: "Encounters at sea",
+  },
   ais_vessels: {
     defaultOn: true,
     dense: true,
@@ -414,6 +429,15 @@ export function rangeFor(source: string, p: Point): number {
       // Standing infrastructure: context once you are looking somewhere, never
       // a headline.
       return RANGE.LOCAL;
+
+    case "gfw_ais_gaps":
+      // GFW's own judgement that the silence was deliberate is the whole
+      // signal. A gap in a genuine coverage hole is housekeeping; a vessel
+      // switching off where reception was known good is the story.
+      return p.props?.intentional === true ? RANGE.ALWAYS : RANGE.REGIONAL;
+
+    case "gfw_encounters":
+      return p.props?.potential_risk === true ? RANGE.CONTINENTAL : RANGE.REGIONAL;
 
     case "firms_fires": {
       /**
