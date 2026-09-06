@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -31,7 +33,18 @@ import (
 const (
 	cableLandingURL = "https://www.submarinecablemap.com/api/v3/landing-point/landing-point-geo.json"
 	cableRouteURL   = "https://www.submarinecablemap.com/api/v3/cable/cable-geo.json"
+	// Per-cable detail. The geometry file carries only id, name and colour;
+	// length, owners, year and planned status live one file down.
+	cableDetailURL = "https://www.submarinecablemap.com/api/v3/cable/%s.json"
 )
+
+// How many cable-detail requests are in flight at once.
+//
+// 728 files at roughly 1 KB each is about a megabyte, fetched once a day. Eight
+// at a time finishes in ~20 seconds and keeps us a well-behaved guest on a free
+// public service; unbounded goroutines would open 728 sockets at once and read
+// as an attack.
+const cableDetailWorkers = 8
 
 type CableLandings struct {
 	client *http.Client
@@ -47,7 +60,7 @@ func (c *CableLandings) Name() string { return "submarine_cables" }
 // once and sits there for decades.
 func (c *CableLandings) Interval() time.Duration { return 24 * time.Hour }
 
-func (c *CableLandings) Timeout() time.Duration { return 90 * time.Second }
+func (c *CableLandings) Timeout() time.Duration { return 240 * time.Second }
 
 type cableLandingResponse struct {
 	Features []struct {
@@ -202,5 +215,106 @@ func (c *CableLandings) FetchRoutes(ctx context.Context) ([]Route, error) {
 	if len(routes) == 0 {
 		return nil, fmt.Errorf("cables: parsed 0 usable routes")
 	}
+
+	c.enrich(ctx, routes)
 	return routes, nil
+}
+
+type cableDetail struct {
+	Length    string `json:"length"`
+	Owners    string `json:"owners"`
+	Suppliers string `json:"suppliers"`
+	// rfs_year is an INT here while the sibling `rfs` field is a string. Typing
+	// this as a string makes the whole document fail to decode, which would have
+	// silently dropped enrichment on all 728 cables while everything still
+	// rendered — the failure would have looked like "the API has no detail".
+	RFSYear    int    `json:"rfs_year"`
+	IsPlanned  bool   `json:"is_planned"`
+	URL        string `json:"url"`
+	LandingPts []struct {
+		Name string `json:"name"`
+	} `json:"landing_points"`
+}
+
+// enrich fills in per-cable detail, in place and best-effort.
+//
+// A cable whose detail request fails still renders with its geometry and name —
+// losing the whole layer because one of 728 small files timed out would be a bad
+// trade. Failures are silent by design here; the layer's own count is unchanged
+// either way.
+func (c *CableLandings) enrich(ctx context.Context, routes []Route) {
+	sem := make(chan struct{}, cableDetailWorkers)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+
+	for i := range routes {
+		// The route ID is prefixed for global uniqueness; the upstream wants the
+		// bare slug back.
+		slug := strings.TrimPrefix(routes[i].ID, "cable-")
+		if slug == "" {
+			continue
+		}
+
+		wg.Add(1)
+		go func(i int, slug string) {
+			defer wg.Done()
+
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+
+			d, err := c.detail(ctx, slug)
+			if err != nil {
+				return
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			props := routes[i].Props
+			if d.Length != "" {
+				props["length"] = d.Length
+			}
+			if d.Owners != "" {
+				props["owners"] = d.Owners
+			}
+			if d.RFSYear > 0 {
+				props["rfs_year"] = d.RFSYear
+			}
+			if d.URL != "" {
+				props["url"] = d.URL
+			}
+			props["planned"] = d.IsPlanned
+			props["landing_points"] = len(d.LandingPts)
+		}(i, slug)
+	}
+
+	wg.Wait()
+}
+
+func (c *CableLandings) detail(ctx context.Context, slug string) (*cableDetail, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		fmt.Sprintf(cableDetailURL, url.PathEscape(slug)), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", userAgent)
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+
+	var d cableDetail
+	if err := json.NewDecoder(resp.Body).Decode(&d); err != nil {
+		return nil, err
+	}
+	return &d, nil
 }
