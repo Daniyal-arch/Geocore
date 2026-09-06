@@ -130,6 +130,15 @@ html, body {
 /* The legend draws the actual billboard image, so a broken icon is visible in
    the panel and not only out on the globe. */
 .chip { width: 22px; height: 22px; flex: none; }
+/* Raster layers get a swatch rather than a glyph: there is no single symbol for
+   "every deforested pixel on Earth". */
+.rchip {
+  width: 22px; height: 22px; flex: none; border-radius: 3px;
+  background: linear-gradient(135deg, #f87171 0%, #fb923c 55%, #fde68a 100%);
+  opacity: .9;
+}
+.legend-row.raster { border-top: 1px solid var(--line); }
+.legend-row.off .rchip { filter: grayscale(1); opacity: .5; }
 .legend-row.off .chip { filter: grayscale(1); }
 .lbl { flex: 1; display: flex; flex-direction: column; gap: 1px; }
 /* "n tracked" under a layer name — only appears for feeds with trail history. */

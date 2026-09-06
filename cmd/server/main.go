@@ -68,7 +68,8 @@ func main() {
 	// source. A missing key therefore removes one layer and changes nothing
 	// else: the server starts, the other feeds poll, and no branch is needed
 	// here to describe what is absent.
-	reg.Add(feed.NewFIRMS(os.Getenv("FIRMS_MAP_KEY"))) // global active fires, 1 h
+	reg.Add(feed.NewFIRMS(os.Getenv("FIRMS_MAP_KEY")))            // global active fires, 1 h
+	reg.Add(feed.NewVessels(os.Getenv("AISSTREAM_API_KEY"), log)) // AIS vessels, streamed
 
 	// The API advertises each feed's cadence so clients can stop re-fetching a
 	// 24-hour catalogue every ten seconds.

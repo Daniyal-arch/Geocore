@@ -39,6 +39,7 @@ import {
   Material,
   NearFarScalar,
   Occluder,
+  PointPrimitiveCollection,
   PolylineCollection,
   PolylineColorAppearance,
   PolylineGeometry,
@@ -120,13 +121,16 @@ export interface Picked {
 export interface Scene {
   viewer: Viewer;
   /** Replace every marker and line. Called on each refresh. */
+  /**
+   * Rebuild changed layers. `stamps` is each source's updated_at from the API —
+   * a source whose stamp has not moved is skipped entirely.
+   */
   sync(
     data: Map<string, Point[]>,
     trails: Map<string, Trail[]>,
     visible: Set<string>,
     exaggerate: boolean,
-    /** Ignore the zoom tiering and draw every marker at every distance. */
-    showAll: boolean,
+    stamps: Map<string, string>,
   ): void;
   /** Fires on click: the thing under the cursor, or null for empty space. */
   onSelect(cb: (hit: Picked | null, x: number, y: number) => void): void;
@@ -144,6 +148,9 @@ export interface Scene {
   onError(cb: (message: string) => void): void;
   /** Switch to the next basemap; returns the one now showing. */
   nextBasemap(): Basemap;
+  /** Register a raster overlay. Added hidden; toggle with showOverlay. */
+  addOverlay(id: string, url: string, maxZoom: number, credit: string): void;
+  showOverlay(id: string, on: boolean): void;
 }
 
 export interface Basemap {
@@ -306,10 +313,57 @@ export function createScene(container: HTMLElement): Scene {
   camCtl.enableRotate = true;
   camCtl.enableTilt = true;
 
-  const billboards = scene.primitives.add(
-    new BillboardCollection({ scene }),
-  ) as BillboardCollection;
-  const polylines = scene.primitives.add(new PolylineCollection()) as PolylineCollection;
+  /**
+   * ONE SET OF COLLECTIONS PER SOURCE, NOT ONE FOR EVERYTHING.
+   *
+   * This is the single most important performance decision in this file, and it
+   * replaces a design that rebuilt every marker on the planet every ten seconds.
+   *
+   * Cesium rewrites a collection's whole vertex buffer when its contents change,
+   * and pushes it to the GPU. With one shared collection, a new aircraft
+   * position — 44 points, arriving every fifteen seconds — rewrote all twenty
+   * thousand markers including a volcano catalogue that changes once a year.
+   *
+   * Split per source, three things become free:
+   *   - a layer whose data has not changed is never touched
+   *   - a hidden layer is never BUILT at all, not merely skipped when drawing
+   *   - toggling a layer is `collection.show = false`, not a rebuild
+   */
+  type Layer = {
+    billboards?: BillboardCollection;
+    points?: PointPrimitiveCollection;
+    polylines?: PolylineCollection;
+    /** Horizon-cull targets: anything with a `show` flag and a position. */
+    culls: Array<{ prim: { show: boolean }; pos: Cartesian3; far: number }>;
+    /** Signature of the data this layer was built from. */
+    stamp: string;
+  };
+
+  const layers = new Map<string, Layer>();
+
+  function layerFor(source: string, dense: boolean): Layer {
+    let l = layers.get(source);
+    if (l) return l;
+
+    l = { culls: [], stamp: "" };
+    if (dense) {
+      l.points = scene.primitives.add(new PointPrimitiveCollection()) as PointPrimitiveCollection;
+    } else {
+      l.billboards = scene.primitives.add(
+        new BillboardCollection({ scene }),
+      ) as BillboardCollection;
+    }
+    l.polylines = scene.primitives.add(new PolylineCollection()) as PolylineCollection;
+    layers.set(source, l);
+    return l;
+  }
+
+  function setLayerShow(l: Layer, on: boolean) {
+    if (l.billboards) l.billboards.show = on;
+    if (l.points) l.points.show = on;
+    if (l.polylines) l.polylines.show = on;
+  }
+
 
   /**
    * A FRESH Material per polyline. Never cache and reuse one.
@@ -378,7 +432,6 @@ export function createScene(container: HTMLElement): Scene {
     );
   }
 
-  let logged = false;
 
   /**
    * Every marker's position and cut-off distance, kept so the HUD can answer
@@ -388,104 +441,123 @@ export function createScene(container: HTMLElement): Scene {
    * count, and the honest answer to "should I be worried about what is hidden"
    * is a number, not a promise.
    */
-  const ranges: Array<{ bb: Billboard; pos: Cartesian3; far: number }> = [];
+  let logged = false;
 
+  /**
+   * Rebuild only what changed.
+   *
+   * `stamps` carries each source's updated_at from the API. A source whose
+   * stamp is unchanged is skipped entirely — the volcano catalogue is built once
+   * and then never touched again, while aircraft rebuild every fifteen seconds.
+   * A hidden source is not built at all until it is first switched on.
+   */
   function sync(
     data: Map<string, Point[]>,
     trails: Map<string, Trail[]>,
     visible: Set<string>,
     exaggerate: boolean,
-    showAll: boolean,
+    stamps: Map<string, string>,
   ) {
-    // Wholesale rebuild. At ~1,000 markers this is well under a millisecond and
-    // it keeps the code honest — there is no stale-marker class of bug. If a
-    // feed ever pushes this into the hundreds of thousands, diff by id instead.
-    billboards.removeAll();
-    polylines.removeAll();
-
-    let markers = 0;
-    ranges.length = 0;
-    cullDirty = true;
-
-    // Routes are NOT rebuilt here — see setRoutes. They are static geometry and
-    // rebuilding 1,940 geodesic lines on every ten-second tick would be absurd.
     for (const [source, routePrims] of routePrimitives) {
       const on = visible.has(source);
       for (const prim of routePrims) prim.show = on;
     }
 
     for (const [source, points] of data) {
-      if (!visible.has(source) || points.length === 0) continue;
       const base = symbolFor(source);
+      const on = visible.has(source);
+      const l = layerFor(source, base.dense === true);
 
-      // ---- trails, added first so they sit under the markers ---------------
+      setLayerShow(l, on);
+      if (!on) continue;
+
+      // The stamp folds in the exaggeration toggle because it changes every
+      // marker's height, so it has to invalidate the build like new data does.
+      const stamp = `${stamps.get(source) ?? ""}|${points.length}|${exaggerate}`;
+      if (l.stamp === stamp) continue;
+      l.stamp = stamp;
+
+      l.billboards?.removeAll();
+      l.points?.removeAll();
+      l.polylines?.removeAll();
+      l.culls.length = 0;
+      cullDirty = true;
+
+      // ---- trails ----------------------------------------------------------
       const tr = trails.get(source);
-      if (tr) {
+      if (tr && l.polylines) {
+        const mat = lineMaterial(base.color, 0.28);
         for (const t of tr) {
           if (t.path.length < 2) continue;
-          polylines.add({
+          l.polylines.add({
             positions: t.path.map((tp) =>
               Cartesian3.fromDegrees(tp.lon, tp.lat, heightOf(tp.alt, exaggerate)),
             ),
             width: 1.5,
-            material: lineMaterial(base.color, 0.18),
+            material: mat,
           });
         }
       }
 
-      // ---- tether satellites to the ground so altitude is unambiguous ------
-      if (source === "satellites") {
+      // ---- satellite tethers ------------------------------------------------
+      if (source === "satellites" && l.polylines) {
+        const mat = lineMaterial(base.color, 0.14);
         for (const p of points) {
           if (p.alt == null) continue;
-          polylines.add({
+          l.polylines.add({
             positions: [
               Cartesian3.fromDegrees(p.lon, p.lat, 0),
               Cartesian3.fromDegrees(p.lon, p.lat, heightOf(p.alt, exaggerate)),
             ],
             width: 1,
-            // Faint on purpose: at full opacity 157 tethers read as a ball of
-            // yarn and hide the planet behind them.
-            material: lineMaterial(base.color, 0.1),
-            // And hidden entirely from far out, where 157 radial spikes are the
-            // single noisiest thing on screen. They earn their place once you
-            // are close enough for altitude to be the question you are asking.
-            distanceDisplayCondition: showAll
-              ? undefined
-              : new DistanceDisplayCondition(0, RANGE.CONTINENTAL),
+            material: mat,
           });
         }
       }
 
-      // ---- markers ---------------------------------------------------------
+      // ---- markers ----------------------------------------------------------
       const rotates = base.rotates === true;
+
       for (const p of points) {
         if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
 
         const sym = symbolFor(source, p);
         const color = colorFor(source, p, sym.color);
         const px = sizeFor(source, p, sym.size);
-        const key = `${sym.icon}|${color.join(",")}`;
+        const far = rangeFor(source, p);
+        const position = Cartesian3.fromDegrees(p.lon, p.lat, heightOf(p.alt, exaggerate));
+        const ddc = new DistanceDisplayCondition(0, far);
 
-        const bb = billboards.add({
-          position: Cartesian3.fromDegrees(p.lon, p.lat, heightOf(p.alt, exaggerate)),
+        if (l.points) {
+          // Dense layers: a coloured dot, no texture, no rotation.
+          //
+          // pixelSize is kept small deliberately. Cesium's own measurements put
+          // fill rate at the centre of point performance — the same two million
+          // points run at 14 fps at 32 px and 58 fps at 4 px — so this is the
+          // one number that most decides whether a dense layer is usable.
+          const pp = l.points.add({
+            position,
+            color: Color.fromBytes(color[0], color[1], color[2], 235),
+            pixelSize: Math.max(4, Math.min(9, px * 0.32)),
+            outlineColor: Color.fromBytes(0, 0, 0, 140),
+            outlineWidth: 1,
+            distanceDisplayCondition: ddc,
+            scaleByDistance: new NearFarScalar(1e6, 1.25, 3.2e7, 0.6),
+            id: { source, point: p } as Picked,
+          });
+          l.culls.push({ prim: pp, pos: position, far });
+          continue;
+        }
+
+        const bb = l.billboards!.add({
+          position,
           // Anything without an altitude of its own belongs on the surface.
           // Depth counts as ground: see heightOf.
           heightReference: (p.alt ?? 0) <= 0 ? CLAMPED : HeightReference.NONE,
-          // The canvas is rasterised at BILLBOARD_PX; scale takes it to the
-          // on-screen size the symbol asked for. Cesium billboards are sized in
-          // pixels, so this stays constant as you zoom — the behaviour we wanted
-          // and could not get from metre-sized markers.
           scale: px / BILLBOARD_PX,
           horizontalOrigin: HorizontalOrigin.CENTER,
           verticalOrigin: VerticalOrigin.CENTER,
-          // The declutter rule. See rangeFor() in symbols.ts for the reasoning.
-          distanceDisplayCondition: new DistanceDisplayCondition(
-            0,
-            showAll ? RANGE.ALWAYS : rangeFor(source, p),
-          ),
-          // Shrink a little with distance. Constant pixel size is right when you
-          // are looking at one country and slightly too shouty when you are
-          // looking at the whole planet.
+          distanceDisplayCondition: ddc,
           scaleByDistance: new NearFarScalar(1e6, 1, 3e7, 0.7),
           id: { source, point: p } as Picked,
         });
@@ -493,33 +565,31 @@ export function createScene(container: HTMLElement): Scene {
         // setImage(id, canvas) RATHER THAN passing `image` to add().
         // Cesium keys its internal texture atlas on the image id. Handing it a
         // canvas with no id makes it mint a fresh GUID per billboard, so the
-        // same twelve icons would be uploaded a thousand times over. With an
-        // explicit key the atlas holds one entry per icon+colour pair.
-        bb.setImage(key, billboardFor(sym.icon, color));
+        // same icons would be uploaded once per marker.
+        bb.setImage(`${sym.icon}|${color.join(",")}`, billboardFor(sym.icon, color));
 
         if (rotates) {
           const t = Number(p.props?.track ?? p.props?.heading ?? NaN);
           if (Number.isFinite(t)) {
             bb.alignedAxis = northAt(p.lat, p.lon);
-            // Cesium rotates counter-clockwise; a heading is clockwise from
-            // north. The nose offset corrects for icons that are not drawn
-            // pointing straight up.
             bb.rotation = -(t - noseOffsetDeg(sym.icon)) * DEG;
           }
         }
-        ranges.push({ bb, pos: bb.position, far: bb.distanceDisplayCondition.far });
-        markers++;
+        l.culls.push({ prim: bb, pos: position, far });
       }
     }
 
-    // One-time proof that images actually reached the GPU. Every failure in the
-    // icon saga was silent, so this stays in: "0 billboards" and "billboards
-    // exist but draw nothing" are different bugs and looked identical.
-    if (!logged && markers) {
+    if (!logged) {
       logged = true;
+      let bbs = 0;
+      let pts = 0;
+      for (const l of layers.values()) {
+        bbs += l.billboards?.length ?? 0;
+        pts += l.points?.length ?? 0;
+      }
       console.info(
-        `[scene] ${markers} billboards, ${polylines.length} polylines, ` +
-          `${billboardCacheSize()} distinct icon textures`,
+        `[scene] ${bbs} billboards, ${pts} points across ${layers.size} layers, ` +
+          `${billboardCacheSize()} icon textures`,
       );
     }
   }
@@ -593,13 +663,22 @@ export function createScene(container: HTMLElement): Scene {
     const eye = scene.camera.positionWC;
     occluder.cameraPosition = eye;
     shown = 0;
-    for (const r of ranges) {
-      // Both tests must pass: over the horizon, and within the significance
-      // range the declutter tiering assigned it.
-      const visible =
-        occluder.isPointVisible(r.pos) && Cartesian3.distance(eye, r.pos) <= r.far;
-      r.bb.show = visible;
-      if (visible) shown++;
+    for (const l of layers.values()) {
+      // A hidden layer is skipped wholesale. Its collection is already invisible,
+      // so testing its markers one by one would be work with no output.
+      const layerOn = l.billboards?.show ?? l.points?.show ?? false;
+      if (!layerOn) continue;
+
+      for (const r of l.culls) {
+        // Both tests must pass: over the horizon, and within the significance
+        // range the tiering assigned it.
+        const vis =
+          occluder.isPointVisible(r.pos) && Cartesian3.distance(eye, r.pos) <= r.far;
+        // Cesium's show setter no-ops when the value is unchanged, so this does
+        // not dirty the vertex buffer on a camera move that changes nothing.
+        r.prim.show = vis;
+        if (vis) shown++;
+      }
     }
     Cartesian3.clone(eye, lastEye);
     cullDirty = false;
@@ -794,9 +873,41 @@ export function createScene(container: HTMLElement): Scene {
     { passive: true },
   );
 
+  /**
+   * Raster overlays sit ABOVE the basemap and below everything else.
+   *
+   * Added with show=false and toggled rather than added and removed: creating an
+   * ImageryLayer tears down and re-requests every visible tile, so a toggle
+   * would re-download the layer each time it came back.
+   */
+  const overlayLayers = new Map<string, ImageryLayer>();
+
+  function addOverlay(id: string, url: string, maxZoom: number, credit: string) {
+    if (overlayLayers.has(id)) return;
+    const layer = viewer.imageryLayers.addImageryProvider(
+      new UrlTemplateImageryProvider({
+        url,
+        maximumLevel: maxZoom,
+        credit: new Credit(credit, false),
+      }),
+    );
+    layer.show = false;
+    // Alerts are a dense red-orange wash; at full strength they hide the coast
+    // lines that make them locatable.
+    layer.alpha = 0.85;
+    overlayLayers.set(id, layer);
+  }
+
+  function showOverlay(id: string, on: boolean) {
+    const l = overlayLayers.get(id);
+    if (l) l.show = on;
+  }
+
   return {
     viewer,
     sync,
+    addOverlay,
+    showOverlay,
     setRoutes,
     setSpinning(on: boolean) {
       spinning = on;

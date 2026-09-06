@@ -2,6 +2,7 @@ import "./style.css";
 
 import {
   listFeeds,
+  listOverlays,
   getAllPoints,
   getAllTrails,
   TRAIL_SOURCES,
@@ -10,6 +11,7 @@ import {
   type Point,
   type Trail,
   type Route,
+  type Overlay,
   type FeedStatus,
 } from "./api";
 import { SYMBOLS, DEFAULT_SYMBOL, symbolFor } from "./symbols";
@@ -27,15 +29,10 @@ const state = {
   /** True scale by default — Cesium's perspective camera shows real altitude. */
   exaggerate: false,
   spinning: true,
-  /**
-   * Declutter by zoom, on by default.
-   *
-   * 954 markers on a whole-globe view is a texture, not a map: the three
-   * cyclones you would act on vanish under 200 routine M2.5 quakes. Off, this
-   * draws everything at every distance — useful for judging density, unusable
-   * for reading.
-   */
-  declutter: true,
+  /** Per-source updated_at, so unchanged layers are never rebuilt. */
+  stamps: new Map<string, string>(),
+  overlays: [] as Overlay[],
+  overlaysOn: new Set<string>(),
   /** Latest per-feed status from /feeds, for counts and error badges. */
   feeds: new Map<string, FeedStatus>(),
 };
@@ -74,13 +71,7 @@ function dueSources(): string[] {
 const scene = createScene(document.getElementById("globe-root")!);
 
 function render() {
-  scene.sync(
-    state.data,
-    state.trails,
-    state.visible,
-    state.exaggerate,
-    !state.declutter,
-  );
+  scene.sync(state.data, state.trails, state.visible, state.exaggerate, state.stamps);
   renderLegend();
   renderStats();
 }
@@ -92,7 +83,6 @@ const statusEl = document.getElementById("status")!;
 const tip = document.getElementById("tooltip")!;
 const spinBtn = document.getElementById("spin") as HTMLButtonElement;
 const altBtn = document.getElementById("alt") as HTMLButtonElement;
-const denseBtn = document.getElementById("dense") as HTMLButtonElement;
 const baseBtn = document.getElementById("base") as HTMLButtonElement;
 
 function stopSpin() {
@@ -184,6 +174,40 @@ function renderLegend() {
     };
     legendEl.appendChild(row);
   }
+
+  // Raster layers last, under a divider. They behave differently enough from
+  // feeds — no count, no markers, whole-planet imagery — that mixing them into
+  // the same run would misrepresent both.
+  for (const ov of state.overlays) {
+    const on = state.overlaysOn.has(ov.id);
+    const row = document.createElement("button");
+    row.className = `legend-row raster${on ? "" : " off"}`;
+    row.type = "button";
+    row.title = ov.description;
+    row.setAttribute("aria-pressed", String(on));
+
+    const chip = document.createElement("span");
+    chip.className = "rchip";
+    row.appendChild(chip);
+
+    const lbl = document.createElement("span");
+    lbl.className = "lbl";
+    lbl.textContent = ov.label;
+    const em = document.createElement("em");
+    em.className = "tr";
+    em.textContent = `raster · ${ov.updated}`;
+    lbl.appendChild(em);
+    row.appendChild(lbl);
+
+    row.onclick = () => {
+      const next = !state.overlaysOn.has(ov.id);
+      if (next) state.overlaysOn.add(ov.id);
+      else state.overlaysOn.delete(ov.id);
+      scene.showOverlay(ov.id, next);
+      renderLegend();
+    };
+    legendEl.appendChild(row);
+  }
 }
 
 // Cycles satellite -> night lights -> dark. Which globe reads best depends on
@@ -192,13 +216,6 @@ baseBtn.onclick = () => {
   baseBtn.textContent = scene.nextBasemap().label;
 };
 
-denseBtn.onclick = () => {
-  state.declutter = !state.declutter;
-  denseBtn.setAttribute("aria-pressed", String(state.declutter));
-  denseBtn.classList.toggle("off", !state.declutter);
-  denseBtn.textContent = state.declutter ? "declutter" : "show all";
-  render();
-};
 
 function renderStats() {
   let total = 0;
@@ -207,7 +224,7 @@ function renderStats() {
   // shown" is information; a silently thinned map is a lie of omission.
   const shown = scene.visibleCount();
   const drawn =
-    state.declutter && shown < total
+    shown < total
       ? `${shown.toLocaleString()} of ${total.toLocaleString()} shown`
       : `${total.toLocaleString()} points`;
   statsEl.textContent = `${drawn} · ${state.visible.size}/${state.sources.length} layers`;
@@ -338,6 +355,7 @@ async function refresh() {
      */
     const feeds = await listFeeds();
     state.feeds = new Map(feeds.feeds.map((f: FeedStatus) => [f.source, f]));
+    for (const f of feeds.feeds) state.stamps.set(f.source, f.updated_at);
 
     // Fixed display order, taken from the symbol table rather than from the
     // current counts. Sorting by count re-orders the panel under the cursor
@@ -350,10 +368,21 @@ async function refresh() {
     ];
     // A feed appearing for the first time starts visible; one the user switched
     // off stays off.
+    /**
+     * A NEW SOURCE IS ONLY VISIBLE IF THE SYMBOL TABLE SAYS SO.
+     *
+     * Everything used to default on, which meant every dataset added made the
+     * first paint heavier — twenty thousand markers to answer "what is happening
+     * right now". The default view now shows things that move and things that
+     * are burning, shaking or spinning; standing infrastructure is one click
+     * away and off until asked for.
+     *
+     * A source the user has already switched off stays off.
+     */
     for (const src of state.sources) {
       if (!seen.has(src)) {
         seen.add(src);
-        state.visible.add(src);
+        if ((SYMBOLS[src] ?? DEFAULT_SYMBOL).defaultOn) state.visible.add(src);
       }
     }
 
@@ -417,6 +446,19 @@ async function refresh() {
   // visible pixels, so a broken symbol is named in the status bar within a
   // second of load instead of showing up as an empty globe.
   for (const name of ICON_NAMES) billboardFor(name, [220, 230, 240]);
+
+  // Raster layers come from the API too, so the catalogue has one home. They
+  // are registered hidden — see the note in scene.addOverlay about why they are
+  // toggled rather than added and removed.
+  try {
+    const ov = await listOverlays();
+    state.overlays = ov.overlays ?? [];
+    for (const o of state.overlays) {
+      scene.addOverlay(o.id, o.url, o.max_zoom, o.credit);
+    }
+  } catch (err) {
+    console.warn("[overlays] unavailable", err);
+  }
   const bad = blankIcons();
   if (bad.length) setStatus(`blank icons: ${bad.join(", ")}`, "err");
 

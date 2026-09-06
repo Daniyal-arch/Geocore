@@ -11,3 +11,5 @@ require (
 	github.com/danielgtaylor/huma/v2 v2.26.0
 	github.com/go-chi/chi/v5 v5.1.0
 )
+
+require github.com/coder/websocket v1.8.15 // indirect

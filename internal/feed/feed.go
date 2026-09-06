@@ -61,6 +61,16 @@ type Route struct {
 // implements it only if it also produces line geometry. The poller checks for it
 // with a type assertion, so no existing source changes and nothing else needs to
 // know it exists.
+// Starter is an OPTIONAL interface for a source that needs a long-lived
+// background task — a WebSocket, typically. The poller calls it once with the
+// PROCESS-LIFETIME context, not a per-poll deadline, and never calls it again.
+//
+// Without this, a streaming source would have to open its socket inside Fetch,
+// where the context dies after thirty seconds.
+type Starter interface {
+	Start(ctx context.Context)
+}
+
 type Router interface {
 	FetchRoutes(ctx context.Context) ([]Route, error)
 }

@@ -68,6 +68,13 @@ type getFeedOutput struct {
 	Body store.Snapshot
 }
 
+type listOverlaysOutput struct {
+	Body struct {
+		Overlays []feed.Overlay `json:"overlays"`
+		Total    int            `json:"total"`
+	}
+}
+
 type getRoutesInput struct {
 	Source string `path:"source" doc:"Feed identifier. Only feeds with line geometry have routes — currently submarine_cables." example:"submarine_cables"`
 }
@@ -169,6 +176,27 @@ func New(s *store.Store, intervals map[string]time.Duration) http.Handler {
 			})
 		}
 		out.Body.Total = len(out.Body.Feeds)
+		return out, nil
+	})
+
+	// -- overlays ------------------------------------------------------------
+	huma.Register(api, huma.Operation{
+		OperationID: "list-overlays",
+		Method:      http.MethodGet,
+		Path:        "/overlays",
+		Summary:     "Raster tile layers",
+		Description: "Layers that are imagery rather than features. Deforestation " +
+			"alerts cover the whole planet at 10 m resolution — as points that is " +
+			"tens of millions of records a day, but it is already tiled by the " +
+			"publisher, so what is carried here is the ADDRESS of the data, not " +
+			"the data. Each entry is a {z}/{x}/{y} template the client hands " +
+			"directly to its imagery layer; nothing is proxied or stored.",
+		Tags: []string{"Catalogue"},
+	}, func(ctx context.Context, _ *struct{}) (*listOverlaysOutput, error) {
+		ov := feed.Overlays()
+		out := &listOverlaysOutput{}
+		out.Body.Overlays = ov
+		out.Body.Total = len(ov)
 		return out, nil
 	})
 

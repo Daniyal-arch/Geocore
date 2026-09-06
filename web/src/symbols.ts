@@ -17,6 +17,29 @@ import type { Point } from "./api";
  */
 
 export interface Symbol {
+  /**
+   * Shown when the page loads.
+   *
+   * The default view answers "what is happening right now": things that move
+   * and things that are on fire, burning, shaking or spinning. Standing
+   * infrastructure — cables, plants, airports, the volcano catalogue — is
+   * context you ask for, not context you get. It is also most of the point
+   * count, so this doubles as the load-time budget.
+   */
+  defaultOn?: boolean;
+  /**
+   * Render as plain points rather than icons.
+   *
+   * Icons are billboards, and billboards are the expensive primitive: more
+   * memory, heavier shaders, and a full vertex-buffer rewrite whenever the
+   * collection changes. Cesium's own guidance is to use PointPrimitive for
+   * anything numerous, and it measures a large difference at scale.
+   *
+   * The trade is real — a dot says less than a flame — so this is set only
+   * where the count makes icons unreadable anyway. Eleven thousand overlapping
+   * flame glyphs is not a more informative picture than eleven thousand dots.
+   */
+  dense?: boolean;
   /** Lucide icon name — must exist in src/icons/ and in billboards.ts SVGS. */
   icon: string;
   /** On-screen size in pixels. */
@@ -29,13 +52,23 @@ export interface Symbol {
 
 export const SYMBOLS: Record<string, Symbol> = {
   adsb_military: {
+    defaultOn: true,
     icon: "plane",
     size: 26,
     color: [34, 211, 238],
     label: "Military aircraft",
     rotates: true,
   },
+  ais_vessels: {
+    defaultOn: true,
+    dense: true,
+    icon: "ship",
+    size: 16,
+    color: [125, 211, 252],
+    label: "Vessels (AIS)",
+  },
   satellites: {
+    defaultOn: true,
     icon: "satellite",
     size: 26,
     color: [251, 191, 36],
@@ -48,30 +81,35 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Launch pads",
   },
   tropical_cyclones: {
+    defaultOn: true,
     icon: "tornado",
     size: 38,
     color: [244, 114, 182],
     label: "Cyclones",
   },
   gdacs_disasters: {
+    defaultOn: true,
     icon: "triangle-alert",
     size: 26,
     color: [251, 146, 60],
     label: "Disasters",
   },
   nws_alerts: {
+    defaultOn: true,
     icon: "cloud-lightning",
     size: 26,
     color: [250, 204, 21],
     label: "US weather alerts",
   },
   usgs_quakes: {
+    defaultOn: true,
     icon: "circle-dot",
     size: 22,
     color: [248, 113, 113],
     label: "Earthquakes",
   },
   emsc_quakes: {
+    defaultOn: true,
     icon: "circle-dot",
     size: 22,
     // Deliberately a different hue from USGS. The two feeds overlap on large
@@ -81,12 +119,15 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Earthquakes (EMSC)",
   },
   gvp_volcanoes: {
+    dense: true,
     icon: "mountain",
     size: 24,
     color: [239, 120, 90],
     label: "Volcanoes",
   },
   firms_fires: {
+    defaultOn: true,
+    dense: true,
     icon: "flame",
     size: 20,
     // Hotter hue than the NIFC incident layer. The two overlap over the western
@@ -96,36 +137,42 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Active fires (global)",
   },
   nifc_wildfires: {
+    defaultOn: true,
     icon: "flame",
     size: 26,
     color: [249, 115, 22],
     label: "Wildfires (US)",
   },
   usgs_volcano_alerts: {
+    defaultOn: true,
     icon: "mountain",
     size: 30,
     color: [248, 113, 113],
     label: "Volcano alerts",
   },
   submarine_cables: {
+    dense: true,
     icon: "cable",
     size: 20,
     color: [125, 211, 252],
     label: "Submarine cables",
   },
   power_plants: {
+    dense: true,
     icon: "zap",
     size: 18,
     color: [250, 204, 21],
     label: "Power plants",
   },
   airports: {
+    dense: true,
     icon: "tower-control",
     size: 18,
     color: [148, 163, 184],
     label: "Airports",
   },
   nasa_eonet: {
+    defaultOn: true,
     icon: "flame",
     size: 26,
     color: [163, 230, 53],

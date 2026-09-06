@@ -53,6 +53,19 @@ func NewPoller(r *Registry, s Store, log *slog.Logger) *Poller {
 func (p *Poller) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 
+	// STREAMING SOURCES START FIRST, and with the ROOT context.
+	//
+	// A source implementing Starter owns a long-lived connection — a WebSocket,
+	// typically — which cannot live inside Fetch, where the context dies after
+	// thirty seconds. Starting them here also means their state is already
+	// filling by the time the first snapshot poll runs.
+	for _, src := range p.registry.All() {
+		if st, ok := src.(Starter); ok {
+			p.log.Info("starting stream", "source", src.Name())
+			st.Start(ctx)
+		}
+	}
+
 	for i, src := range p.registry.All() {
 		wg.Add(1)
 

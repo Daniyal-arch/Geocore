@@ -1,0 +1,372 @@
+package feed
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+// AISStream — live vessel positions from the global AIS network.
+//
+// THIS SOURCE IS PUSHED, NOT POLLED, AND THAT IS THE INTERESTING PART.
+// Every other feed answers a question when asked. AIS is a firehose: a socket
+// that stays open and delivers position reports as ships transmit them, several
+// hundred per minute. There is nothing to poll.
+//
+// Rather than bend the poller into supporting streams, the stream is adapted to
+// the poller's contract. A background goroutine owns the socket and keeps a map
+// of the latest position per vessel; Fetch simply returns a snapshot of that
+// map. From the poller's point of view this is an ordinary source that happens
+// to answer instantly, and NOTHING in the polling machinery changed.
+//
+// The socket is started through the optional Starter interface, so it gets the
+// process-lifetime context rather than a 30-second poll deadline.
+//
+// NEEDS A FREE KEY: https://aisstream.io
+const aisStreamURL = "wss://stream.aisstream.io/v0/stream"
+
+const (
+	// A vessel unheard from for this long is dropped. AIS transmits every few
+	// seconds under way and every few minutes at anchor, so twenty minutes of
+	// silence means out of receiver range, not stationary.
+	vesselTTL = 20 * time.Minute
+
+	// Hard ceiling on tracked vessels. The global feed can carry tens of
+	// thousands, and an unbounded map is a slow memory leak that only shows up
+	// after hours of uptime. When full, the least recently heard are dropped.
+	maxVessels = 9000
+
+	// AIS "not available" sentinels. These are REAL VALUES in the stream, not
+	// errors, and treating them as data is how ships end up pointing in
+	// impossible directions at impossible speeds.
+	aisHeadingUnavailable = 511   // degrees
+	aisCourseUnavailable  = 360.0 // degrees
+	aisSpeedUnavailable   = 102.3 // knots
+)
+
+type vessel struct {
+	mmsi     uint32
+	name     string
+	lat, lon float64
+	cog      float64 // course over ground, degrees; -1 when unavailable
+	heading  int     // true heading, degrees; -1 when unavailable
+	sog      float64 // speed over ground, knots; -1 when unavailable
+	navStat  int
+	seen     time.Time
+}
+
+type Vessels struct {
+	key string
+	log *slog.Logger
+
+	mu      sync.RWMutex
+	ships   map[uint32]*vessel
+	lastErr error
+	frames  uint64
+}
+
+// NewVessels returns nil without a key — see the note on Registry.Add about why
+// the return type is Source and not *Vessels.
+func NewVessels(key string, log *slog.Logger) Source {
+	if key == "" {
+		return nil
+	}
+	return &Vessels{
+		key:   key,
+		log:   log.With("source", "ais_vessels"),
+		ships: make(map[uint32]*vessel, 4096),
+	}
+}
+
+func (v *Vessels) Name() string { return "ais_vessels" }
+
+// How often the poller takes a SNAPSHOT — not how often data arrives. Positions
+// update continuously in the background; this is just the shutter speed.
+func (v *Vessels) Interval() time.Duration { return 15 * time.Second }
+
+// Start satisfies the optional Starter interface. Runs until ctx is cancelled.
+func (v *Vessels) Start(ctx context.Context) {
+	go v.run(ctx)
+}
+
+// run keeps a socket open for the life of the process.
+//
+// Reconnects with capped exponential backoff. A stream that drops at 3 a.m. and
+// never comes back is the characteristic failure of long-lived socket code, and
+// the whole layer would silently empty out twenty minutes later as the TTL
+// expired every vessel.
+func (v *Vessels) run(ctx context.Context) {
+	backoff := time.Second
+
+	for ctx.Err() == nil {
+		err := v.stream(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+
+		v.mu.Lock()
+		v.lastErr = err
+		v.mu.Unlock()
+		v.log.Warn("ais stream dropped, reconnecting", "err", err, "in", backoff)
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		if backoff < 2*time.Minute {
+			backoff *= 2
+		}
+	}
+}
+
+type aisFrame struct {
+	MessageType string `json:"MessageType"`
+	Message     struct {
+		PositionReport struct {
+			UserID             uint32  `json:"UserID"`
+			Latitude           float64 `json:"Latitude"`
+			Longitude          float64 `json:"Longitude"`
+			Cog                float64 `json:"Cog"`
+			Sog                float64 `json:"Sog"`
+			TrueHeading        int     `json:"TrueHeading"`
+			NavigationalStatus int     `json:"NavigationalStatus"`
+			Valid              bool    `json:"Valid"`
+		} `json:"PositionReport"`
+	} `json:"Message"`
+	MetaData struct {
+		MMSI     uint32 `json:"MMSI"`
+		ShipName string `json:"ShipName"`
+		TimeUTC  string `json:"time_utc"`
+	} `json:"MetaData"`
+	Error string `json:"error"`
+}
+
+func (v *Vessels) stream(ctx context.Context) error {
+	// No timeout on this context: the whole point is that it stays open.
+	c, _, err := websocket.Dial(ctx, aisStreamURL, nil)
+	if err != nil {
+		return fmt.Errorf("dial: %w", err)
+	}
+	defer c.CloseNow()
+
+	// Frames are small, but an unbounded read limit on a public socket is a
+	// denial-of-service invitation.
+	c.SetReadLimit(1 << 20)
+
+	sub := map[string]any{
+		"APIKey": v.key,
+		// Whole world. AISStream requires at least one bounding box.
+		"BoundingBoxes":      [][][]float64{{{-90, -180}, {90, 180}}},
+		"FilterMessageTypes": []string{"PositionReport"},
+	}
+	payload, err := json.Marshal(sub)
+	if err != nil {
+		return fmt.Errorf("marshal subscription: %w", err)
+	}
+
+	writeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	err = c.Write(writeCtx, websocket.MessageText, payload)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("subscribe: %w", err)
+	}
+
+	v.log.Info("ais stream connected")
+
+	lastSweep := time.Now()
+
+	for {
+		// A read deadline, not a total deadline. A healthy global feed delivers
+		// several frames a second; a minute of silence means the socket is dead
+		// in a way that will never surface as an error on its own.
+		readCtx, cancelRead := context.WithTimeout(ctx, 60*time.Second)
+		_, data, err := c.Read(readCtx)
+		cancelRead()
+		if err != nil {
+			return fmt.Errorf("read: %w", err)
+		}
+
+		var f aisFrame
+		if err := json.Unmarshal(data, &f); err != nil {
+			continue // one bad frame is not worth dropping the connection
+		}
+		if f.Error != "" {
+			return fmt.Errorf("server: %s", f.Error)
+		}
+		// The first frame back is a SubscriptionConfirmation, not a position.
+		if f.MessageType != "PositionReport" {
+			continue
+		}
+
+		p := f.Message.PositionReport
+		if !p.Valid {
+			continue
+		}
+		// Out-of-range coordinates are AIS's own "unavailable" encoding.
+		if p.Latitude < -90 || p.Latitude > 90 || p.Longitude < -180 || p.Longitude > 180 {
+			continue
+		}
+
+		mmsi := p.UserID
+		if mmsi == 0 {
+			mmsi = f.MetaData.MMSI
+		}
+		if mmsi == 0 {
+			continue
+		}
+
+		sh := &vessel{
+			mmsi: mmsi,
+			// Ship names arrive padded to a fixed AIS field width:
+			// "M V WILLIAM INGLIS  ". Untrimmed they render with trailing gaps
+			// and compare unequal to themselves.
+			name:    strings.TrimSpace(f.MetaData.ShipName),
+			lat:     p.Latitude,
+			lon:     p.Longitude,
+			cog:     -1,
+			heading: -1,
+			sog:     -1,
+			navStat: p.NavigationalStatus,
+			seen:    aisTime(f.MetaData.TimeUTC),
+		}
+		if p.Cog < aisCourseUnavailable {
+			sh.cog = p.Cog
+		}
+		if p.TrueHeading != aisHeadingUnavailable && p.TrueHeading >= 0 && p.TrueHeading < 360 {
+			sh.heading = p.TrueHeading
+		}
+		if p.Sog < aisSpeedUnavailable {
+			sh.sog = p.Sog
+		}
+
+		v.mu.Lock()
+		v.ships[mmsi] = sh
+		v.frames++
+		if time.Since(lastSweep) > time.Minute {
+			v.evictLocked()
+			lastSweep = time.Now()
+		}
+		v.mu.Unlock()
+	}
+}
+
+// evictLocked drops stale vessels, then the oldest if still over the ceiling.
+// Caller holds the write lock.
+func (v *Vessels) evictLocked() {
+	cutoff := time.Now().Add(-vesselTTL)
+	for k, s := range v.ships {
+		if s.seen.Before(cutoff) {
+			delete(v.ships, k)
+		}
+	}
+	if len(v.ships) <= maxVessels {
+		return
+	}
+
+	type kv struct {
+		k uint32
+		t time.Time
+	}
+	all := make([]kv, 0, len(v.ships))
+	for k, s := range v.ships {
+		all = append(all, kv{k, s.seen})
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].t.Before(all[j].t) })
+	for _, e := range all[:len(all)-maxVessels] {
+		delete(v.ships, e.k)
+	}
+}
+
+// aisTime parses AISStream's timestamp.
+//
+// NOT RFC 3339. It arrives as "2026-09-06 10:49:46.92407454 +0000 UTC" — Go's
+// own time.String() format, echoed by their server. time.RFC3339 rejects it, and
+// falling back to "now" for every vessel would make the TTL sweep meaningless
+// because nothing would ever look stale.
+func aisTime(s string) time.Time {
+	if t, err := time.Parse("2006-01-02 15:04:05.999999999 -0700 MST", s); err == nil {
+		return t.UTC()
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UTC()
+	}
+	return time.Now().UTC()
+}
+
+// Fetch returns a snapshot of the current fleet. It performs no I/O.
+func (v *Vessels) Fetch(ctx context.Context) ([]Point, error) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+
+	if len(v.ships) == 0 {
+		if v.lastErr != nil {
+			return nil, fmt.Errorf("vessels: stream down: %w", v.lastErr)
+		}
+		// Connected but nothing has arrived yet — genuinely empty, not broken.
+		return []Point{}, nil
+	}
+
+	cutoff := time.Now().Add(-vesselTTL)
+	points := make([]Point, 0, len(v.ships))
+
+	for _, s := range v.ships {
+		if s.seen.Before(cutoff) {
+			continue
+		}
+
+		props := map[string]any{
+			"mmsi": s.mmsi,
+		}
+		if s.sog >= 0 {
+			props["speed_kt"] = s.sog
+		}
+		if s.cog >= 0 {
+			props["course"] = s.cog
+		}
+		if s.heading >= 0 {
+			props["heading"] = s.heading
+		}
+		if st, ok := aisNavStatus[s.navStat]; ok {
+			props["status"] = st
+		}
+
+		name := s.name
+		if name == "" {
+			name = fmt.Sprintf("MMSI %d", s.mmsi)
+		}
+
+		points = append(points, Point{
+			ID:    fmt.Sprintf("ais-%d", s.mmsi),
+			Lat:   s.lat,
+			Lon:   s.lon,
+			Label: name,
+			Time:  s.seen,
+			Props: props,
+		})
+	}
+
+	return points, nil
+}
+
+// aisNavStatus maps the navigational status code to words. Only the codes that
+// mean something to a reader are listed; the rest are omitted rather than shown
+// as a bare number.
+var aisNavStatus = map[int]string{
+	0: "under way (engine)",
+	1: "at anchor",
+	2: "not under command",
+	3: "restricted manoeuvrability",
+	4: "constrained by draught",
+	5: "moored",
+	6: "aground",
+	7: "fishing",
+	8: "under way (sailing)",
+}

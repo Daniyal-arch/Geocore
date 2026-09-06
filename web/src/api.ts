@@ -77,6 +77,21 @@ export interface RoutesResponse {
   routes: Route[];
 }
 
+/**
+ * A raster layer. The server carries the ADDRESS, not the data — deforestation
+ * alerts are 10 m resolution worldwide, which is tens of millions of points a
+ * day and already tiled by the publisher.
+ */
+export interface Overlay {
+  id: string;
+  label: string;
+  url: string;
+  max_zoom: number;
+  credit: string;
+  description: string;
+  updated: string;
+}
+
 const BASE = "/api";
 
 async function get<T>(path: string): Promise<T> {
@@ -84,6 +99,9 @@ async function get<T>(path: string): Promise<T> {
   if (!res.ok) throw new Error(`${path} -> HTTP ${res.status}`);
   return res.json() as Promise<T>;
 }
+
+export const listOverlays = () =>
+  get<{ overlays: Overlay[]; total: number }>("/overlays");
 
 export const listFeeds = () => get<FeedsResponse>("/feeds");
 
