@@ -20,13 +20,16 @@
  */
 
 import {
+  ArcType,
   BillboardCollection,
   Cartesian2,
   CameraEventType,
   Cartesian3,
   Color,
+  ColorGeometryInstanceAttribute,
   Credit,
   BoundingSphere,
+  GeometryInstance,
   DistanceDisplayCondition,
   Ellipsoid,
   HeightReference,
@@ -37,6 +40,9 @@ import {
   NearFarScalar,
   Occluder,
   PolylineCollection,
+  PolylineColorAppearance,
+  PolylineGeometry,
+  Primitive,
   UrlTemplateImageryProvider,
   VerticalOrigin,
   Viewer,
@@ -84,21 +90,31 @@ const MAX_VISUAL_ALT = 2_400_000;
 
 const DEG = Math.PI / 180;
 
+/** Interleave a flat [lon, lat, ...] list with a constant height. */
+function withHeight(flat: number[], h: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < flat.length; i += 2) out.push(flat[i], flat[i + 1], h);
+  return out;
+}
+
 /**
  * Cables sit just above the ellipsoid, not on it.
  *
  * At exactly zero a polyline shares a plane with the globe surface and z-fights
- * into a dashed, shimmering mess. Half a kilometre is invisible at any zoom this
- * layer is read at and puts the line cleanly in front.
+ * into a dashed, shimmering mess. Six hundred metres is invisible at any zoom
+ * this layer is read at and puts the line cleanly in front.
  */
-const ROUTE_HEIGHT = 500;
+const ROUTE_HEIGHT = 600;
 
 /** Used when a route carries no colour of its own. */
 const ROUTE_FALLBACK = Color.fromCssColorString("#7dd3fc");
 
 export interface Picked {
   source: string;
-  point: Point;
+  /** Set when a marker was picked. */
+  point?: Point;
+  /** Set when line geometry was picked. */
+  route?: Route;
 }
 
 export interface Scene {
@@ -107,12 +123,15 @@ export interface Scene {
   sync(
     data: Map<string, Point[]>,
     trails: Map<string, Trail[]>,
-    routes: Map<string, Route[]>,
     visible: Set<string>,
     exaggerate: boolean,
     /** Ignore the zoom tiering and draw every marker at every distance. */
     showAll: boolean,
   ): void;
+  /** Fires on click: the thing under the cursor, or null for empty space. */
+  onSelect(cb: (hit: Picked | null, x: number, y: number) => void): void;
+  /** Build line geometry. Called once per source; cheap to call again. */
+  setRoutes(routes: Map<string, Route[]>): void;
   setSpinning(on: boolean): void;
   /** How many markers the current camera distance actually lets through. */
   visibleCount(): number;
@@ -374,7 +393,6 @@ export function createScene(container: HTMLElement): Scene {
   function sync(
     data: Map<string, Point[]>,
     trails: Map<string, Trail[]>,
-    routes: Map<string, Route[]>,
     visible: Set<string>,
     exaggerate: boolean,
     showAll: boolean,
@@ -389,44 +407,11 @@ export function createScene(container: HTMLElement): Scene {
     ranges.length = 0;
     cullDirty = true;
 
-    /**
-     * ROUTES FIRST, so markers and trails draw over them.
-     *
-     * 728 cables share about 1,500 segments and 14,205 vertices. Each SEGMENT is
-     * its own polyline — never joined — because TeleGeography pre-splits cables
-     * at the antimeridian, and stitching the pieces back together draws a line
-     * straight across the planet.
-     *
-     * Colour comes from the dataset, one per cable. That is what makes the layer
-     * readable rather than a single tangle: where fifteen cables run the same
-     * corridor through the Red Sea, they separate.
-     */
-    for (const [source, list] of routes) {
-      if (!visible.has(source)) continue;
-      for (const route of list) {
-        const css = String(route.props?.color ?? "");
-        // Cesium throws on an unparseable colour string rather than degrading,
-        // so a missing or malformed value has to fall back explicitly.
-        let color: Color;
-        try {
-          color = css ? Color.fromCssColorString(css) : ROUTE_FALLBACK;
-        } catch {
-          color = ROUTE_FALLBACK;
-        }
-        if (!color) color = ROUTE_FALLBACK;
-
-        for (const seg of route.segments) {
-          if (seg.length < 2) continue;
-          polylines.add({
-            positions: seg.map(([lon, lat]) =>
-              Cartesian3.fromDegrees(lon, lat, ROUTE_HEIGHT),
-            ),
-            width: 1.4,
-            material: Material.fromType("Color", { color: color.withAlpha(0.85) }),
-            id: { source, route },
-          });
-        }
-      }
+    // Routes are NOT rebuilt here — see setRoutes. They are static geometry and
+    // rebuilding 1,940 geodesic lines on every ten-second tick would be absurd.
+    for (const [source, routePrims] of routePrimitives) {
+      const on = visible.has(source);
+      for (const prim of routePrims) prim.show = on;
     }
 
     for (const [source, points] of data) {
@@ -630,6 +615,94 @@ export function createScene(container: HTMLElement): Scene {
     return shown;
   }
 
+  /* ----------------------------------------------------------------- routes */
+
+  const routePrimitives = new Map<string, Primitive[]>();
+
+  /**
+   * Build line geometry once, as batched primitives.
+   *
+   * WHY NOT PolylineCollection, WHICH IS ALREADY HERE
+   * PolylineCollection joins consecutive vertices with a STRAIGHT LINE THROUGH
+   * 3D SPACE, not along the surface. Cable vertices are often hundreds of
+   * kilometres apart, and the chord between two points 500 km apart sags about
+   * 5 km below the ellipsoid at its midpoint — 1,000 km apart sags 20 km. Those
+   * mid-segments sink underground, fail the depth test against the globe, and
+   * the line appears chopped into disconnected pieces. That is exactly the
+   * "cuts and uneven" look, and no amount of raising the height fixes it,
+   * because the sag scales with segment length.
+   *
+   * PolylineGeometry with arcType GEODESIC interpolates along the surface and
+   * densifies to a granularity, so a 1,000 km leg becomes a smooth arc that
+   * stays above ground for its whole length.
+   *
+   * Everything batches into two primitives — a dark casing and the coloured core
+   * — rather than one per cable, so 728 cables cost two draw calls. The casing
+   * is what makes a flat line read as a rounded tube against busy imagery; it is
+   * the difference between "lines drawn on a map" and something with depth.
+   */
+  function setRoutes(routes: Map<string, Route[]>) {
+    for (const [source, list] of routes) {
+      if (routePrimitives.has(source)) continue; // already built
+
+      const core: GeometryInstance[] = [];
+
+      for (const route of list) {
+        const css = String(route.props?.color ?? "");
+        let color: Color;
+        try {
+          // Cesium throws on an unparseable colour string rather than degrading.
+          color = css ? Color.fromCssColorString(css) : ROUTE_FALLBACK;
+        } catch {
+          color = ROUTE_FALLBACK;
+        }
+        if (!color) color = ROUTE_FALLBACK;
+
+        for (const seg of route.segments) {
+          if (seg.length < 2) continue;
+          const flat: number[] = [];
+          for (const [lon, lat] of seg) flat.push(lon, lat);
+
+          core.push(
+            new GeometryInstance({
+              geometry: new PolylineGeometry({
+                positions: Cartesian3.fromDegreesArrayHeights(
+                  withHeight(flat, ROUTE_HEIGHT),
+                ),
+                width: 3.0,
+                arcType: ArcType.GEODESIC,
+                vertexFormat: PolylineColorAppearance.VERTEX_FORMAT,
+              }),
+              attributes: { color: ColorGeometryInstanceAttribute.fromColor(color) },
+              id: { source, route },
+            }),
+          );
+
+        }
+      }
+
+      if (!core.length) continue;
+
+      // asynchronous: true builds the geometry in web workers. At 1,940 segments
+      // the synchronous path locks the frame for close to a second.
+      //
+      // NO DARK CASING. An outline pass under the colour reads as grime against
+      // satellite imagery — the reference implementation draws flat opaque
+      // colour and is cleaner for it. Depth on this layer comes from the shaded
+      // relief underneath, not from the lines.
+      const prims = [
+        scene.primitives.add(
+          new Primitive({
+            geometryInstances: core,
+            appearance: new PolylineColorAppearance({ translucent: false }),
+            asynchronous: true,
+          }),
+        ) as Primitive,
+      ];
+      routePrimitives.set(source, prims);
+    }
+  }
+
   // Cesium fires camera.changed only after the camera has moved by a set
   // fraction of the view, which is exactly the "settled somewhere new" signal
   // the HUD wants — no throttling of our own needed.
@@ -724,6 +797,7 @@ export function createScene(container: HTMLElement): Scene {
   return {
     viewer,
     sync,
+    setRoutes,
     setSpinning(on: boolean) {
       spinning = on;
     },
@@ -740,6 +814,21 @@ export function createScene(container: HTMLElement): Scene {
     nextBasemap() {
       setBasemap(basemapIndex + 1);
       return BASEMAPS[basemapIndex];
+    },
+    onSelect(cb) {
+      // A plain click listener, for the same reason hover uses one: a second
+      // Cesium ScreenSpaceEventHandler on this canvas fights the camera
+      // controller for input.
+      scene.canvas.addEventListener("click", (e) => {
+        const ev = e as MouseEvent;
+        const picked = scene.pick(new Cartesian2(ev.offsetX, ev.offsetY));
+        const id = picked?.id;
+        const hit =
+          id && typeof id === "object" && ("point" in id || "route" in id)
+            ? (id as Picked)
+            : null;
+        cb(hit, ev.offsetX, ev.offsetY);
+      });
     },
     onHover(cb) {
       /**
@@ -771,9 +860,10 @@ export function createScene(container: HTMLElement): Scene {
           requestAnimationFrame(() => {
             queued = false;
             const picked = scene.pick(new Cartesian2(lx, ly));
+            const id = picked?.id;
             const hit =
-              picked && picked.id && typeof picked.id === "object" && "point" in picked.id
-                ? (picked.id as Picked)
+              id && typeof id === "object" && ("point" in id || "route" in id)
+                ? (id as Picked)
                 : null;
             cb(hit, lx, ly);
           });

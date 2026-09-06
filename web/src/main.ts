@@ -77,7 +77,6 @@ function render() {
   scene.sync(
     state.data,
     state.trails,
-    state.routes,
     state.visible,
     state.exaggerate,
     !state.declutter,
@@ -239,29 +238,86 @@ function altText(alt: number | undefined): string {
   return alt < 0 ? ` · ${km} km deep` : ` · ${km} km up`;
 }
 
+/** Escape anything that reaches innerHTML — feed labels are upstream text. */
+function esc(v: unknown): string {
+  return String(v).replace(/[&<>"]/g, (c) =>
+    c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&quot;",
+  );
+}
+
+function propRows(props: Record<string, unknown> | undefined, limit: number): string {
+  return Object.entries(props ?? {})
+    .filter(([k, v]) => v != null && v !== "" && k !== "color")
+    .slice(0, limit)
+    .map(
+      ([k, v]) =>
+        `<div class="trow"><span>${esc(k.replace(/_/g, " "))}</span><b>${
+          typeof v === "number" ? esc(Number(v).toLocaleString()) : esc(String(v).slice(0, 44))
+        }</b></div>`,
+    )
+    .join("");
+}
+
+/**
+ * Renders whatever was picked — a marker or a cable.
+ *
+ * `limit` is the only difference between hover and click: a hover is a glance
+ * and should stay small, a click is a question and gets the full record.
+ */
+function describe(hit: Picked, limit: number): string {
+  if (hit.route) {
+    const r = hit.route;
+    const segs = r.segments.length;
+    return `
+      <div class="ttitle">${esc(r.label || r.id)}</div>
+      <div class="tkind">Submarine cable</div>
+      <div class="tcoord">${segs} segment${segs === 1 ? "" : "s"}</div>
+      ${propRows(r.props, limit)}`;
+  }
+  const p = hit.point;
+  if (!p) return "";
+  const sym = symbolFor(hit.source, p);
+  return `
+    <div class="ttitle">${esc(p.label || p.id)}</div>
+    <div class="tkind">${esc(sym.label)}</div>
+    <div class="tcoord">${p.lat.toFixed(2)}, ${p.lon.toFixed(2)}${altText(p.alt)}</div>
+    ${propRows(p.props, limit)}`;
+}
+
+function placeTip(x: number, y: number) {
+  tip.style.display = "block";
+  tip.style.left = `${Math.min(x + 16, window.innerWidth - 320)}px`;
+  tip.style.top = `${Math.min(y + 16, window.innerHeight - 260)}px`;
+}
+
+/**
+ * A clicked selection PINS the panel; hover only fills it while nothing is
+ * pinned. Without that, moving the mouse away to read the panel would replace
+ * the thing you just clicked on — which is how a hover tooltip fails the moment
+ * it carries enough detail to be worth reading.
+ */
+let pinned: Picked | null = null;
+
+scene.onSelect((hit, x, y) => {
+  pinned = hit;
+  if (!hit) {
+    tip.classList.remove("pinned");
+    tip.style.display = "none";
+    return;
+  }
+  tip.innerHTML = describe(hit, 12);
+  tip.classList.add("pinned");
+  placeTip(x, y);
+});
+
 scene.onHover((hit: Picked | null, x: number, y: number) => {
+  if (pinned) return;
   if (!hit) {
     tip.style.display = "none";
     return;
   }
-  const p = hit.point;
-  const sym = symbolFor(hit.source, p);
-  const rows = Object.entries(p.props ?? {})
-    .slice(0, 6)
-    .map(
-      ([k, v]) =>
-        `<div class="trow"><span>${k.replace(/_/g, " ")}</span><b>${
-          typeof v === "number" ? Number(v).toLocaleString() : String(v).slice(0, 38)
-        }</b></div>`,
-    )
-    .join("");
-  tip.innerHTML = `
-    <div class="ttitle">${p.label || p.id}</div>
-    <div class="tkind">${sym.label}</div>
-    <div class="tcoord">${p.lat.toFixed(2)}, ${p.lon.toFixed(2)}${altText(p.alt)}</div>${rows}`;
-  tip.style.display = "block";
-  tip.style.left = `${Math.min(x + 16, window.innerWidth - 300)}px`;
-  tip.style.top = `${y + 16}px`;
+  tip.innerHTML = describe(hit, 6);
+  placeTip(x, y);
 });
 
 // -------------------------------------------------------------- data loading
@@ -317,6 +373,8 @@ async function refresh() {
     if (routeWanted.length) {
       const r = await getAllRoutes(routeWanted);
       for (const [src, list] of r) state.routes.set(src, list);
+      // Geometry is built once here, not on the refresh loop.
+      scene.setRoutes(r);
     }
     const [pts, trails] = await Promise.all([
       getAllPoints(due),
