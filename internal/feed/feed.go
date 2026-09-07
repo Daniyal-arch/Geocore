@@ -9,8 +9,10 @@ package feed
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -209,4 +211,23 @@ var feedTransport = &http.Transport{
 // most others answer in under 5 s.
 func NewClient(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: feedTransport}
+}
+
+// Redact removes a secret from an error message.
+//
+// WHY THIS IS NEEDED AT ALL: http.Client.Do returns a *url.Error, and that type
+// embeds THE FULL REQUEST URL in its Error() string. For any API that carries
+// its credential in the path — FIRMS puts the map key in a path segment — every
+// transport failure therefore writes the key into the log, forever, at WARN.
+//
+// Guarding the status-code branch is not enough and looks like it is. The
+// leak comes from the branch that never mentions the URL in our own code.
+//
+// An empty secret is a no-op, so callers with no credential need no branch.
+func Redact(err error, secret string) error {
+	if err == nil || secret == "" {
+		return err
+	}
+	msg := strings.ReplaceAll(err.Error(), secret, "***REDACTED***")
+	return errors.New(msg)
 }

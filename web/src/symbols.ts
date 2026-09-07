@@ -64,7 +64,8 @@ export const SYMBOLS: Record<string, Symbol> = {
     // A vessel that stopped transmitting. A warning triangle said "something is
     // wrong here" — true of half the layers on this globe. A struck-through
     // signal says WHAT is wrong, which is the whole content of the event.
-    icon: "wifi-off",
+    icon: "vessel-dark",
+    rotates: false,
     size: 24,
     // Amber, not the disaster red — this is suspicious, not catastrophic.
     color: [252, 211, 77],
@@ -74,7 +75,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     defaultOn: true,
     // Two vessels meeting. A dot cannot say "two of something came together";
     // opposed arrows can.
-    icon: "arrow-left-right",
+    icon: "vessel-pair",
     size: 20,
     color: [196, 181, 253],
     label: "Encounters at sea",
@@ -85,7 +86,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     // where AIS receivers are, not a picture of shipping — and it threw away
     // the type and heading that make a vessel legible. Icons cost more, and the
     // per-source rebuild plus the range tiering below is what pays for them.
-    icon: "ship",
+    icon: "vessel",
     rotates: true,
     size: 17,
     color: [125, 211, 252],

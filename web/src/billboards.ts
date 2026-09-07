@@ -33,8 +33,17 @@ import arrowLeftRightSvg from "./icons/arrow-left-right.svg?raw";
 import cableSvg from "./icons/cable.svg?raw";
 import zapSvg from "./icons/zap.svg?raw";
 import towerSvg from "./icons/tower-control.svg?raw";
+import vesselSvg from "./icons/vessel.svg?raw";
+import vesselDarkSvg from "./icons/vessel-dark.svg?raw";
+import vesselPairSvg from "./icons/vessel-pair.svg?raw";
 
 const SVGS: Record<string, string> = {
+  // Top-down hulls, not Lucide's side-view ship. A side view rotated to a
+  // compass heading reads as a boat lying on its side; every real AIS display
+  // uses a hull seen from above precisely because it rotates truthfully.
+  vessel: vesselSvg,
+  "vessel-dark": vesselDarkSvg,
+  "vessel-pair": vesselPairSvg,
   plane: planeSvg,
   satellite: satelliteSvg,
   rocket: rocketSvg,
@@ -169,4 +178,19 @@ export function billboardFor(icon: string, color: [number, number, number]): HTM
 /** Number of distinct textures built so far — useful for spotting cache misuse. */
 export function billboardCacheSize(): number {
   return cache.size;
+}
+
+/**
+ * Icon names this module can actually draw.
+ *
+ * WHY THIS IS EXPORTED
+ * billboardFor() falls back to circle-dot for an unknown name, which is the
+ * right runtime behaviour and a terrible debugging experience: a symbol table
+ * naming an icon that was never registered renders as a circle and looks
+ * exactly like a deliberate design choice. That mistake has cost two rounds of
+ * "the ships are still circles" already. main.ts checks the symbol table
+ * against this at startup so the failure announces itself.
+ */
+export function hasIcon(name: string): boolean {
+  return name in SVGS;
 }

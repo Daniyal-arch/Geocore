@@ -25,7 +25,7 @@ import {
   categoriesOf,
   CATEGORY_PALETTE,
 } from "./symbols";
-import { billboardFor, blankIcons, ICON_NAMES } from "./billboards";
+import { billboardFor, blankIcons, hasIcon, ICON_NAMES } from "./billboards";
 import { createScene, ALT_EXAGGERATION, type Picked } from "./scene";
 
 const REFRESH_MS = 10_000;

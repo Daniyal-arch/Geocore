@@ -61,13 +61,16 @@ func (f *FIRMS) Fetch(ctx context.Context) ([]Point, error) {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("firms: build request: %w", err)
+		return nil, fmt.Errorf("firms: build request: %w", Redact(err, f.key))
 	}
 	req.Header.Set("User-Agent", userAgent)
 
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("firms: request: %w", err)
+		// REDACTED, because http.Client.Do returns a *url.Error that embeds the
+		// full URL — and the FIRMS map key is a PATH SEGMENT of that URL. Every
+		// transient network blip was writing the credential into the log at WARN.
+		return nil, fmt.Errorf("firms: request: %w", Redact(err, f.key))
 	}
 	defer resp.Body.Close()
 
