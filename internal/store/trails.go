@@ -1,6 +1,7 @@
 package store
 
 import (
+	"math"
 	"time"
 
 	"geocore/internal/feed"
@@ -26,6 +27,13 @@ const (
 	// heading and turn, short enough to stay readable when 170 aircraft draw at
 	// once.
 	maxTrail = 40
+
+	// How far an object must move before a new position is recorded.
+	//
+	// 40 m matches AIS-catcher's deadband. Below it, successive AIS fixes are
+	// receiver noise rather than movement, and recording them fills a short
+	// history with a stationary smudge.
+	trailDeadbandM = 40.0
 
 	// maxTracked caps how many distinct objects get a trail per feed. Aircraft
 	// and satellites are worth tracking; 200 earthquakes that never move are not.
@@ -81,6 +89,16 @@ func (s *Store) AppendTrails(source string, points []feed.Point) {
 	now := time.Now().UTC()
 
 	for _, p := range points {
+		// A MOORED SHIP HAS NO TRACK, ONLY GPS NOISE.
+		//
+		// Roughly half of any AIS snapshot is moored, anchored or aground. Their
+		// "trails" are a few metres of receiver jitter drawn as a scribble, and
+		// they consume tracked-object slots that a moving vessel would use. Every
+		// mature AIS viewer filters these out before drawing anything.
+		if !worthTracking(p) {
+			continue
+		}
+
 		// Respect the tracked-object ceiling, but always keep updating objects
 		// already known — otherwise the first 600 ids seen would freeze out
 		// everything else permanently.
@@ -98,12 +116,17 @@ func (s *Store) AppendTrails(source string, points []feed.Point) {
 			alt = *p.Alt
 		}
 
-		// Skip duplicate positions. A parked aircraft reporting the same
-		// coordinates for an hour would otherwise fill its whole ring with one
-		// point repeated, pushing out the actual movement.
+		// SIGNIFICANCE GATE, not just a duplicate check.
+		//
+		// Exact-duplicate rejection only catches a vessel reporting the identical
+		// coordinate twice; it does nothing about the metre-scale drift that
+		// fills a 40-point history with a stationary smudge. AIS-catcher — the
+		// most developed open-source AIS viewer — appends only past a ~40 m
+		// deadband, and that single rule is what makes a short history buy a
+		// useful track instead of a cloud.
 		if n := len(t.Path); n > 0 {
 			last := t.Path[n-1]
-			if last.Lat == p.Lat && last.Lon == p.Lon {
+			if metresBetween(last.Lat, last.Lon, p.Lat, p.Lon) < trailDeadbandM {
 				t.LastSeen = now
 				continue
 			}
@@ -178,4 +201,46 @@ var TrailSources = map[string]bool{
 	// ~9,000 vessels — the most recently heard — which is why the trail layer
 	// is a sample rather than a fleet history.
 	"ais_vessels": true,
+}
+
+// worthTracking decides whether an object's history is worth keeping at all.
+//
+// Only vessels are filtered: an aircraft or satellite is always moving, and a
+// stationary one is itself the interesting case.
+func worthTracking(p feed.Point) bool {
+	st, _ := p.Props["status"].(string)
+	switch st {
+	case "at anchor", "moored", "aground":
+		return false
+	}
+	// Speed over ground, when the vessel reported one. Below half a knot the
+	// position is not moving in any sense a map can show.
+	if sog, ok := numeric(p.Props["speed_kt"]); ok && sog < 0.5 {
+		return false
+	}
+	return true
+}
+
+func numeric(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	}
+	return 0, false
+}
+
+// metresBetween is the equirectangular approximation.
+//
+// Deliberately not haversine: this is called for every tracked object on every
+// poll, and at deadband distances — tens of metres — the two agree to far
+// better than the threshold being tested.
+func metresBetween(lat1, lon1, lat2, lon2 float64) float64 {
+	const metresPerDegree = 111_320.0
+	dLat := (lat2 - lat1) * metresPerDegree
+	dLon := (lon2 - lon1) * metresPerDegree * math.Cos(lat1*math.Pi/180)
+	return math.Hypot(dLat, dLon)
 }
