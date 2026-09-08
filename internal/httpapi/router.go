@@ -123,7 +123,13 @@ type bboxInput struct {
 // New builds the router with docs mounted at /docs.
 // intervals maps a source name to its poll cadence, so the API can tell clients
 // how often a feed is actually worth re-reading.
-func New(s *store.Store, intervals map[string]time.Duration) http.Handler {
+// New builds the API.
+//
+// bboxLive holds sources that answer a REGION live rather than being filtered
+// from the store — traffic, currently. They are passed in rather than looked up
+// because the API layer deliberately knows nothing about the source registry.
+func New(s *store.Store, intervals map[string]time.Duration,
+	bboxLive map[string]feed.BboxFetcher) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
@@ -307,13 +313,30 @@ func New(s *store.Store, intervals map[string]time.Duration) http.Handler {
 			"download the globe. Filtering happens in memory; it costs microseconds.",
 		Tags: []string{"Feeds"},
 	}, func(ctx context.Context, in *bboxInput) (*getFeedOutput, error) {
-		snap, ok := s.Get(in.Source)
-		if !ok {
-			return nil, huma.Error404NotFound("unknown feed: " + in.Source)
-		}
 		if in.MinLat >= in.MaxLat || in.MinLon >= in.MaxLon {
 			return nil, huma.Error422UnprocessableEntity(
 				"min_lat must be < max_lat and min_lon < max_lon")
+		}
+
+		// A live region source is asked directly. It holds nothing in the store
+		// because there is nothing sensible to hold: the answer only exists once
+		// somebody names a place.
+		if live, ok := bboxLive[in.Source]; ok {
+			pts, err := live.FetchBbox(ctx, in.MinLon, in.MinLat, in.MaxLon, in.MaxLat)
+			if err != nil {
+				return nil, huma.Error502BadGateway("upstream: " + err.Error())
+			}
+			out := &getFeedOutput{}
+			out.Body.Source = in.Source
+			out.Body.Points = pts
+			out.Body.Count = len(pts)
+			out.Body.UpdatedAt = time.Now().UTC()
+			return out, nil
+		}
+
+		snap, ok := s.Get(in.Source)
+		if !ok {
+			return nil, huma.Error404NotFound("unknown feed: " + in.Source)
 		}
 
 		kept := make([]feed.Point, 0, len(snap.Points))

@@ -75,6 +75,21 @@ type Elementer interface {
 	Elements() json.RawMessage
 }
 
+// BboxFetcher is an OPTIONAL interface for a source that can only sensibly
+// answer about a REGION, never about the whole world.
+//
+// Traffic is the case this exists for. TomTom returns every incident inside a
+// bounding box — 642 KB for London alone — and its free tier is capped per day.
+// Polling it globally is not merely expensive, it is impossible: there is no
+// global endpoint and there could not be a useful one.
+//
+// A source implementing this is served live by /feeds/{source}/bbox rather than
+// filtered from the store, so it costs nothing until somebody looks at a place.
+// Its ordinary Fetch may legitimately return nothing.
+type BboxFetcher interface {
+	FetchBbox(ctx context.Context, minLon, minLat, maxLon, maxLat float64) ([]Point, error)
+}
+
 // Router is an OPTIONAL interface, in the same style as Timeouter: a Source
 // implements it only if it also produces line geometry. The poller checks for it
 // with a type assertion, so no existing source changes and nothing else needs to

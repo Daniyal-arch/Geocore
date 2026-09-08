@@ -131,6 +131,19 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [244, 114, 182],
     label: "Cyclones",
   },
+  ucdp_conflict: {
+    defaultOn: true,
+    icon: "triangle-alert",
+    size: 24,
+    color: [239, 68, 68],
+    label: "Armed conflict",
+  },
+  traffic: {
+    icon: "cloud-lightning",
+    size: 20,
+    color: [251, 146, 60],
+    label: "Traffic (on demand)",
+  },
   gdacs_disasters: {
     defaultOn: true,
     icon: "triangle-alert",
@@ -326,6 +339,12 @@ export function symbolFor(source: string, p?: Point): Symbol {
 
 /** Size scaled by magnitude/intensity where the feed carries one. */
 export function sizeFor(source: string, p: Point, base: number): number {
+  if (source === "ucdp_conflict") {
+    const d = Number(p.props?.deaths ?? 0);
+    // Log scale: fatality counts span 1 to several hundred, and a linear ramp
+    // makes every ordinary incident invisible beside one massacre.
+    if (d > 0) return Math.max(16, Math.min(46, base * (1 + Math.log10(d) * 0.7)));
+  }
   if (source === "firms_fires") {
     const frp = Number(p.props?.frp ?? 0);
     // Log scale: FRP spans roughly 0.5 to 2,000 MW, so a linear ramp would make
@@ -622,6 +641,19 @@ export function rangeFor(source: string, p: Point): number {
       }
       if (c === "visible" || c === "geostationary") return RANGE.CONTINENTAL;
       return RANGE.REGIONAL;
+    }
+
+    case "ucdp_conflict": {
+      /**
+       * Fatalities as significance, which is UCDP's own unit. An event with a
+       * hundred deaths is visible from orbit; a single-casualty incident needs
+       * you to be looking at that country already.
+       */
+      const d = Number(p.props?.deaths ?? 0);
+      if (d >= 50) return RANGE.ALWAYS;
+      if (d >= 10) return RANGE.CONTINENTAL;
+      if (d >= 1) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
     }
 
     case "adsb_civil": {

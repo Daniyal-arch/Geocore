@@ -98,6 +98,18 @@ func main() {
 		intervals[src.Name()] = src.Interval()
 	}
 
+	reg.Add(feed.NewConflict())                           // armed conflict, 12 h (UCDP GED)
+	reg.Add(feed.NewTraffic(os.Getenv("TOMTOM_API_KEY"))) // traffic, on demand only
+
+	// Sources that answer a REGION live rather than being filtered from the
+	// store. Discovered by interface, so registering one is the only step.
+	bboxLive := map[string]feed.BboxFetcher{}
+	for _, src := range reg.All() {
+		if bf, ok := src.(feed.BboxFetcher); ok {
+			bboxLive[src.Name()] = bf
+		}
+	}
+
 	poller := feed.NewPoller(reg, st, log)
 
 	// --- shutdown plumbing ---------------------------------------------------
@@ -113,7 +125,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:    addr,
-		Handler: httpapi.New(st, intervals),
+		Handler: httpapi.New(st, intervals, bboxLive),
 		// These timeouts are not optional in production. Without them a slow or
 		// malicious client can hold connections open until the server runs out.
 		ReadHeaderTimeout: 10 * time.Second,
