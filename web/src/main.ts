@@ -165,7 +165,12 @@ function renderLegend() {
   legendEl.innerHTML = "";
   for (const source of state.sources) {
     const sym = SYMBOLS[source] ?? DEFAULT_SYMBOL;
-    const count = state.data.get(source)?.length ?? 0;
+    // Satellites are counted from their ORBITS: they never enter state.data,
+    // because positions are computed in the browser rather than fetched.
+    const count =
+      source === "satellites"
+        ? state.orbits.length
+        : (state.data.get(source)?.length ?? 0);
     const nTrails = state.trails.get(source)?.length ?? 0;
     const on = state.visible.has(source);
 
@@ -337,7 +342,17 @@ function layerPanel(source: string): HTMLElement {
   const box = document.createElement("div");
   box.className = "lpanel";
 
-  const points = state.data.get(source) ?? [];
+  // Satellites carry no point list — see the count above — so their categories
+  // come from the elements directly rather than from positions we never hold.
+  const points =
+    source === "satellites"
+      ? state.orbits.map(
+          (e) =>
+            ({
+              props: { constellation: e.CONSTELLATION },
+            }) as unknown as Point,
+        )
+      : (state.data.get(source) ?? []);
   const props = styleableProps(points);
   const current = getLayerStyle(source)?.prop ?? "";
 
@@ -374,23 +389,62 @@ function layerPanel(source: string): HTMLElement {
   const style = getLayerStyle(source);
   if (style) {
     const cats = categoriesOf(points, style.prop);
+    /**
+     * THE KEY IS ALSO THE FILTER.
+     *
+     * Once a legend exists, the obvious next question is "show me only those" —
+     * and making the same row do both means there is nothing extra to find. Off
+     * categories are not drawn at all rather than drawn and hidden, so switching
+     * one off makes the layer cheaper as well as clearer.
+     */
+    const hidden = style.hidden ?? new Set<string>();
     for (const c of cats) {
-      const item = document.createElement("div");
-      item.className = "lkey";
+      const off = hidden.has(c.value);
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = `lkey${off ? " off" : ""}`;
+      item.title = off ? `Show ${c.value}` : `Hide ${c.value}`;
+
       const sw = document.createElement("span");
       sw.className = "lsw";
       const col = style.colors.get(c.value) ?? [120, 132, 148];
       sw.style.background = `rgb(${col.join(",")})`;
       item.appendChild(sw);
+
       const t = document.createElement("span");
       t.className = "lkt";
       t.textContent = c.value;
       item.appendChild(t);
+
       const n = document.createElement("span");
       n.className = "lkn";
       n.textContent = c.count.toLocaleString();
       item.appendChild(n);
+
+      item.onclick = (e) => {
+        e.stopPropagation();
+        const next = new Set(hidden);
+        if (off) next.delete(c.value);
+        else next.add(c.value);
+        setLayerStyle(source, { ...style, hidden: next });
+        bumpStyle(source);
+      };
       box.appendChild(item);
+    }
+
+    // An escape hatch, because switching six of seven categories off one at a
+    // time and back on again is tedious enough that people stop using the tool.
+    if (hidden.size) {
+      const all = document.createElement("button");
+      all.type = "button";
+      all.className = "lall";
+      all.textContent = `show all ${cats.length} categories`;
+      all.onclick = (e) => {
+        e.stopPropagation();
+        setLayerStyle(source, { ...style, hidden: new Set() });
+        bumpStyle(source);
+      };
+      box.appendChild(all);
     }
   }
 
@@ -409,6 +463,18 @@ function layerPanel(source: string): HTMLElement {
   return box;
 }
 
+/** Force a rebuild of one layer after its styling or filtering changed. */
+function bumpStyle(source: string) {
+  state.styleRev.set(source, (state.styleRev.get(source) ?? 0) + 1);
+  // Satellites are built from elements, so their rebuild is a separate path —
+  // clearing the cached element list is what makes setOrbits rebuild.
+  if (source === "satellites") scene.setOrbits([], state.visible.has(source));
+  render();
+  if (source === "satellites") scene.setOrbits(state.orbits, state.visible.has(source));
+  if (state.detail === source) void loadDetail();
+  renderLegend();
+}
+
 /** Assign a palette to the discovered categories and rebuild the layer. */
 function applyStyle(source: string, prop: string) {
   if (!prop) {
@@ -419,14 +485,14 @@ function applyStyle(source: string, prop: string) {
     cats.forEach((c, i) => colors.set(c.value, CATEGORY_PALETTE[i % CATEGORY_PALETTE.length]));
     setLayerStyle(source, { prop, colors });
   }
-  state.styleRev.set(source, (state.styleRev.get(source) ?? 0) + 1);
-  render();
-  if (state.detail === source) void loadDetail();
+  bumpStyle(source);
 }
 
 function renderStats() {
   let total = 0;
-  for (const s of state.visible) total += state.data.get(s)?.length ?? 0;
+  for (const s of state.visible) {
+    total += s === "satellites" ? state.orbits.length : (state.data.get(s)?.length ?? 0);
+  }
   // Say what is being withheld rather than quietly dropping it. "312 of 954
   // shown" is information; a silently thinned map is a lie of omission.
   const shown = scene.visibleCount();

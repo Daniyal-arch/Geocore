@@ -363,6 +363,22 @@ export function sizeFor(source: string, p: Point, base: number): number {
 export interface LayerStyle {
   prop: string;
   colors: Map<string, [number, number, number]>;
+  /**
+   * Categories the viewer has switched OFF.
+   *
+   * Empty means show everything. Held as an exclusion set rather than an
+   * inclusion set so that a category appearing for the first time — a ship type
+   * nobody had broadcast yet, a new alert level — is visible by default instead
+   * of silently missing.
+   */
+  hidden?: Set<string>;
+}
+
+/** True when this point's category has been switched off by the viewer. */
+export function isFiltered(source: string, p: Point): boolean {
+  const style = activeStyles.get(source);
+  if (!style?.hidden?.size) return false;
+  return style.hidden.has(String(p.props?.[style.prop] ?? ""));
 }
 
 const activeStyles = new Map<string, LayerStyle>();

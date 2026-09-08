@@ -54,7 +54,7 @@ import {
 import type { Billboard } from "cesium";
 import type { Point, Route, Trail } from "./api";
 import { propagate, type OrbitElement } from "./orbits";
-import { symbolFor, sizeFor, colorFor, rangeFor, RANGE } from "./symbols";
+import { symbolFor, sizeFor, colorFor, rangeFor, isFiltered, RANGE } from "./symbols";
 import { billboardFor, BILLBOARD_PX, noseOffsetDeg, billboardCacheSize } from "./billboards";
 
 /**
@@ -478,6 +478,11 @@ export function createScene(container: HTMLElement): Scene {
     }
 
     for (const [source, points] of data) {
+      // Satellites are drawn by setOrbits from orbital elements, not from
+      // positions. If they ever appear in `data` as well they would be drawn
+      // twice, in two collections, at two different ages.
+      if (source === "satellites") continue;
+
       const base = symbolFor(source);
       const on = visible.has(source);
       const l = layerFor(source, base.dense === true);
@@ -546,6 +551,10 @@ export function createScene(container: HTMLElement): Scene {
 
       for (const p of points) {
         if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
+        // A category the viewer switched off is not built at all, rather than
+        // built and hidden — the point of the control is to make the layer
+        // cheaper as well as clearer.
+        if (isFiltered(source, p)) continue;
 
         const sym = symbolFor(source, p);
         const color = colorFor(source, p, sym.color);
@@ -951,6 +960,7 @@ export function createScene(container: HTMLElement): Scene {
 
     for (const p of points) {
       if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
+      if (isFiltered(source, p)) continue;
       const sym = symbolFor(source, p);
       const color = colorFor(source, p, sym.color);
       const bb = detail.add({
@@ -1035,13 +1045,18 @@ export function createScene(container: HTMLElement): Scene {
           orbitPrims.push(null);
           continue;
         }
-        const sym = symbolFor("satellites", {
+        const asPoint = {
           id: "",
           lat: pos.lat,
           lon: pos.lon,
           time: "",
           props: { constellation: e.CONSTELLATION },
-        } as unknown as Point);
+        } as unknown as Point;
+        if (isFiltered("satellites", asPoint)) {
+          orbitPrims.push(null);
+          continue;
+        }
+        const sym = symbolFor("satellites", asPoint);
         const c = sym.color;
 
         const pp = orbitPoints.add({
