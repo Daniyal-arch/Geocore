@@ -51,6 +51,17 @@ export interface Symbol {
 }
 
 export const SYMBOLS: Record<string, Symbol> = {
+  adsb_civil: {
+    defaultOn: true,
+    icon: "plane",
+    rotates: true,
+    size: 20,
+    // Cooler and dimmer than the military layer. The two overlap in the same
+    // airspace and must not read as one feed — a military transport and an
+    // airliner are different answers to different questions.
+    color: [148, 197, 224],
+    label: "Aircraft (civil)",
+  },
   adsb_military: {
     defaultOn: true,
     icon: "plane",
@@ -611,6 +622,20 @@ export function rangeFor(source: string, p: Point): number {
       }
       if (c === "visible" || c === "geostationary") return RANGE.CONTINENTAL;
       return RANGE.REGIONAL;
+    }
+
+    case "adsb_civil": {
+      /**
+       * Altitude as significance. A cruising airliner is visible from a long way
+       * out and is what "air traffic" means at a glance; something below 3,000
+       * feet is on approach or taxiing and only matters when you are looking at
+       * that airport.
+       */
+      const alt = Number(p.alt ?? 0);
+      if (p.props?.emergency) return RANGE.ALWAYS;
+      if (alt >= 9000) return RANGE.CONTINENTAL;
+      if (alt >= 1000) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
     }
 
     case "ais_vessels": {

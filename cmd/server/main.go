@@ -62,6 +62,24 @@ func main() {
 	reg.Add(feed.NewCableLandings()) // cable landing points, 24 h    (TeleGeography)
 	reg.Add(feed.NewPowerPlants())   // power plants, 24 h            (WRI, >=500 MW + all nuclear)
 	reg.Add(feed.NewAirports())      // large airports, 24 h          (OurAirports)
+	// CIVIL AIRCRAFT: one layer, two implementations, only one registered.
+	//
+	// OpenSky returns ~11,500 aircraft in a SINGLE call and is plainly the right
+	// shape of API for a globe — but its terms forbid operational and public use
+	// without written permission, so it is opt-in via credentials rather than the
+	// default. Without them, adsb.fi is tiled instead: eighty requests, ninety
+	// seconds, and a licence that permits non-commercial use with attribution.
+	//
+	// Both answer to the name "adsb_civil", so the frontend never learns which
+	// one produced the aircraft it is drawing.
+	if sky := feed.NewOpenSky(os.Getenv("OPENSKY_CLIENT_ID"),
+		os.Getenv("OPENSKY_CLIENT_SECRET"), log); sky != nil {
+		log.Warn("using OpenSky for civil aircraft — its terms require WRITTEN " +
+			"PERMISSION for operational or public use; see KEYS.md")
+		reg.Add(sky)
+	} else {
+		reg.Add(feed.NewADSBCivil()) // civil aircraft, 5 min (adsb.fi, tiled)
+	}
 
 	// --- keyed sources -------------------------------------------------------
 	// Each returns nil without its credential, and Registry.Add ignores a nil
