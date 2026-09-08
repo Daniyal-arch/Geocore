@@ -94,6 +94,14 @@ export const SYMBOLS: Record<string, Symbol> = {
   },
   satellites: {
     defaultOn: true,
+    // DENSE, because there are twelve thousand of them.
+    //
+    // A satellite icon is lovely at 157 objects and ruinous at 12,000: every one
+    // is a billboard, every billboard is a textured quad, and the whole
+    // collection was being rebuilt every ten seconds as positions advanced.
+    // Points carry the same information here — position, altitude, and now
+    // constellation by colour — for a fraction of the memory.
+    dense: true,
     icon: "satellite",
     size: 26,
     color: [251, 191, 36],
@@ -239,6 +247,29 @@ const EONET_MAP: Array<[RegExp, string, [number, number, number]]> = [
  * label — see the volcano-alert join for why name matching is a trap.
  */
 const SUBTYPES: Record<string, { prop: string; map: Record<string, Partial<Symbol>> }> = {
+  satellites: {
+    prop: "constellation",
+    map: {
+      "space station": { color: [255, 255, 255], size: 26, label: "Space station" },
+      GPS: { color: [96, 165, 250], label: "GPS" },
+      Galileo: { color: [129, 140, 248], label: "Galileo" },
+      GLONASS: { color: [244, 114, 182], label: "GLONASS" },
+      BeiDou: { color: [248, 113, 113], label: "BeiDou" },
+      Iridium: { color: [45, 212, 191], label: "Iridium" },
+      Starlink: {
+        // Deliberately dim. Starlink is 10,957 of the 12,000 and would otherwise
+        // be the only thing anyone sees — a bright shell with the interesting
+        // objects buried inside it.
+        color: [120, 140, 165],
+        size: 14,
+        label: "Starlink",
+      },
+      geostationary: { color: [251, 191, 36], label: "Geostationary" },
+      weather: { color: [163, 230, 53], label: "Weather" },
+      science: { color: [167, 139, 250], label: "Science" },
+      visible: { color: [226, 232, 240], label: "Visible to the eye" },
+    },
+  },
   ais_vessels: {
     prop: "ship_type",
     map: {

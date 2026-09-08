@@ -509,17 +509,27 @@ export function createScene(container: HTMLElement): Scene {
         }
       }
 
-      // ---- satellite tethers ------------------------------------------------
+      // ---- satellite tethers, for a FEW satellites only ---------------------
+      //
+      // These used to be drawn for every satellite. That was reasonable at 157
+      // objects and became the single worst thing on the globe at 12,000: a
+      // polyline from every satellite down to the ground, rebuilt every ten
+      // seconds, drawn as a spiked yellow shell that hid the planet entirely.
+      //
+      // A tether answers "how high is that, really" — a question you ask about
+      // the ISS, not about the ten thousandth Starlink. So only the handful of
+      // named landmarks get one.
       if (source === "satellites" && l.polylines) {
         for (const p of points) {
           if (p.alt == null) continue;
+          if (String(p.props?.constellation ?? "") !== "space station") continue;
           l.polylines.add({
             positions: [
               Cartesian3.fromDegrees(p.lon, p.lat, 0),
               Cartesian3.fromDegrees(p.lon, p.lat, heightOf(p.alt, exaggerate)),
             ],
             width: 1,
-            material: lineMaterial(base.color, 0.14),
+            material: lineMaterial(base.color, 0.35),
           });
         }
       }
