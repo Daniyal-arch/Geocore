@@ -546,6 +546,26 @@ export function rangeFor(source: string, p: Point): number {
       // a headline.
       return RANGE.LOCAL;
 
+    case "satellites": {
+      /**
+       * Ten thousand satellites cannot all be drawn at globe view, and unlike
+       * vessels there is no size to rank by — so rank by what the object IS.
+       *
+       * Stations and navigation constellations are landmarks: a few dozen
+       * objects people actively look for. Starlink is roughly eight thousand of
+       * the total, and drawing all of it from orbit produces a shell that hides
+       * the planet — it belongs at regional zoom, where its density is the
+       * interesting part rather than an obstruction.
+       */
+      const c = String(p.props?.constellation ?? "");
+      if (c === "space station") return RANGE.ALWAYS;
+      if (c === "GPS" || c === "Galileo" || c === "GLONASS" || c === "BeiDou") {
+        return RANGE.ALWAYS;
+      }
+      if (c === "visible" || c === "geostationary") return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
+
     case "ais_vessels": {
       /**
        * Ten thousand vessels cannot all be drawn at globe view, so the question

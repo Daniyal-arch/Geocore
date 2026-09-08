@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -34,7 +36,39 @@ import (
 // GROUP=visual is 65 KB for ~170 objects bright enough to see from the ground.
 // GROUP=active is 2.5 MB for ~12,000 — mostly debris and cubesats that make a
 // globe unreadable. Start with what people actually want to look at.
-const celestrakURL = "https://celestrak.org/NORAD/elements/gp.php?GROUP=visual&FORMAT=json"
+const celestrakGroupURL = "https://celestrak.org/NORAD/elements/gp.php?GROUP=%s&FORMAT=json"
+
+// The constellations we fetch, MOST SPECIFIC FIRST.
+//
+// GROUP=visual alone is ~157 objects: the ones bright enough to see by eye. That
+// is a nice list and a misleading picture of orbit — there are roughly ten
+// thousand active satellites up there and most of them are Starlink.
+//
+// GROUP=active would return all ~12,000 in one file, but as an undifferentiated
+// blob: no way to tell a GPS bird from a cubesat from a spent upper stage. These
+// groups cost eleven requests once every six hours and give every satellite a
+// CONSTELLATION, which is what makes the layer answer questions — where is GPS,
+// how dense is Starlink, what is geostationary above me.
+//
+// Order is load-bearing: an object appearing in several groups keeps the FIRST
+// label, so the ISS reads as a space station rather than as one more bright dot.
+var satGroups = []struct{ group, label string }{
+	{"stations", "space station"},
+	{"visual", "visible"},
+	{"gps-ops", "GPS"},
+	{"galileo", "Galileo"},
+	{"glo-ops", "GLONASS"},
+	{"beidou", "BeiDou"},
+	{"iridium-NEXT", "Iridium"},
+	{"science", "science"},
+	{"weather", "weather"},
+	{"geo", "geostationary"},
+	{"starlink", "Starlink"},
+}
+
+// How many group downloads run at once. Eleven parallel requests at a public
+// science service is rude; four is brisk and polite.
+const satGroupWorkers = 4
 
 // tleRefresh is how often the orbital elements are re-downloaded. TLE accuracy
 // degrades over days, not minutes; 6 hours is comfortably fresh and is what
@@ -44,7 +78,7 @@ const tleRefresh = 6 * time.Hour
 // maxSats caps how many objects we propagate. The full active set is ~12,000;
 // propagating all of them every 10 seconds is real CPU work and 12,000 markers
 // is unreadable on a globe anyway. Raise it when the frontend can cluster.
-const maxSats = 1200
+const maxSats = 12000
 
 // tleCacheFile persists the element set across restarts.
 //
@@ -60,6 +94,10 @@ const maxSats = 1200
 const tleCacheFile = "cache/celestrak-visual.json"
 
 type Satellites struct {
+	// True when the current elements came from the mirror rather than CelesTrak.
+	// Drives a much shorter cache TTL — see refreshIfStale.
+	fromFallback bool
+
 	client *http.Client
 
 	// GO CONCEPT: protecting shared state with a mutex
@@ -86,7 +124,11 @@ func NewSatellites() *Satellites {
 // exceeded" — making it look like BOTH sources were down when only one was.
 //
 // 120 s gives room for a slow primary plus a full fallback attempt.
-func (s *Satellites) Timeout() time.Duration { return 120 * time.Second }
+// Sized for STARLINK, which is 4.7 MB on its own — bigger than the other ten
+// groups combined. At 120 s it was the one group that never finished, and losing
+// it lost roughly eight thousand of the ten thousand objects in orbit. The
+// refresh runs once every six hours, so a generous ceiling costs nothing.
+func (s *Satellites) Timeout() time.Duration { return 360 * time.Second }
 
 func (s *Satellites) Name() string { return "satellites" }
 
@@ -96,16 +138,19 @@ func (s *Satellites) Interval() time.Duration { return 10 * time.Second }
 
 // tleElement is CelesTrak's JSON form of a two-line element set.
 type tleElement struct {
+	// Not from the JSON — assigned from the group the element arrived in.
+	Constellation string `json:"CONSTELLATION,omitempty"`
+
 	Name       string  `json:"OBJECT_NAME"`
 	ID         string  `json:"OBJECT_ID"`
 	NoradID    int     `json:"NORAD_CAT_ID"`
 	Epoch      string  `json:"EPOCH"`
 	MeanMotion float64 `json:"MEAN_MOTION"` // revolutions per day
 	Ecc        float64 `json:"ECCENTRICITY"`
-	Inc        float64 `json:"INCLINATION"`     // degrees
-	RAAN       float64 `json:"RA_OF_ASC_NODE"`  // degrees
+	Inc        float64 `json:"INCLINATION"`    // degrees
+	RAAN       float64 `json:"RA_OF_ASC_NODE"` // degrees
 	ArgP       float64 `json:"ARG_OF_PERICENTER"`
-	MeanAnom   float64 `json:"MEAN_ANOMALY"`    // degrees
+	MeanAnom   float64 `json:"MEAN_ANOMALY"` // degrees
 }
 
 // refreshIfStale downloads the element set when the cache has expired.
@@ -154,7 +199,13 @@ func (s *Satellites) refreshIfStale(ctx context.Context) error {
 		s.loadDisk()
 	}
 
-	if time.Since(s.fetched) < tleRefresh && len(s.elements) > 0 {
+	// Degraded data is retried far sooner than good data. Six hours of holding a
+	// fallback set is six hours of pretending the primary is still down.
+	ttl := tleRefresh
+	if s.fromFallback {
+		ttl = 10 * time.Minute
+	}
+	if time.Since(s.fetched) < ttl && len(s.elements) > 0 {
 		return nil // cache still good — no network at all
 	}
 
@@ -163,45 +214,12 @@ func (s *Satellites) refreshIfStale(ctx context.Context) error {
 	// Bounding only the total is not enough: one unreachable host that hangs
 	// until the outer deadline leaves nothing for the alternative. Give the
 	// primary a slice of the budget so a fallback is always still possible.
-	primaryCtx, cancelPrimary := context.WithTimeout(ctx, 25*time.Second)
+	primaryCtx, cancelPrimary := context.WithTimeout(ctx, 300*time.Second)
 	defer cancelPrimary()
 
-	req, err := http.NewRequestWithContext(primaryCtx, http.MethodGet, celestrakURL, nil)
+	all, err := fetchGroups(primaryCtx, s.client)
 	if err != nil {
-		return fmt.Errorf("satellites: build request: %w", err)
-	}
-	req.Header.Set("User-Agent", userAgent)
-
-	resp, err := s.client.Do(req)
-	if err != nil {
-		// Connection refused, DNS failure, timeout — CelesTrak is simply not
-		// reachable. Originally this returned the error and the layer went dark;
-		// but a mirror exists, so any failure to reach the primary should try it.
-		return s.viaFallback(ctx, fmt.Errorf("celestrak unreachable: %w", err))
-	}
-	defer resp.Body.Close()
-
-	// CelesTrak returns 403 with "GP data has not updated since your last
-	// successful download" when you re-request unchanged elements. That is a
-	// CACHE DIRECTIVE, not a rejection — it is asking us not to waste their
-	// bandwidth. Treat it as success and keep propagating what we hold.
-	//
-	// Mistaking this for a block is easy and would make the feed look broken
-	// while the server is in fact being polite to us.
-	if resp.StatusCode == http.StatusForbidden && len(s.elements) > 0 {
-		s.fetched = time.Now() // reset the timer; do not re-ask for a while
-		return nil
-	}
-	// 403 with nothing cached: CelesTrak believes we already hold this data, but
-	// the process restarted and the disk cache is empty too. Fall back to the
-	// mirror rather than leaving the layer dark for hours.
-	if resp.StatusCode != http.StatusOK {
-		return s.viaFallback(ctx, fmt.Errorf("celestrak status %d", resp.StatusCode))
-	}
-
-	var all []tleElement
-	if err := json.NewDecoder(resp.Body).Decode(&all); err != nil {
-		return fmt.Errorf("satellites: decode: %w", err)
+		return s.viaFallback(ctx, err)
 	}
 	if len(all) > maxSats {
 		all = all[:maxSats]
@@ -209,8 +227,149 @@ func (s *Satellites) refreshIfStale(ctx context.Context) error {
 
 	s.elements = all
 	s.fetched = time.Now()
+	s.fromFallback = false
 	s.saveDisk(all)
 	return nil
+}
+
+// fetchGroups downloads every constellation group and merges them.
+//
+// A group that fails is SKIPPED, not fatal. Starlink alone is 4.7 MB and the
+// most likely to time out; losing it should thin the layer, not blank it. Only
+// an empty merged result counts as failure.
+func fetchGroups(ctx context.Context, client *http.Client) ([]tleElement, error) {
+	type result struct {
+		idx   int
+		label string
+		els   []tleElement
+	}
+
+	sem := make(chan struct{}, satGroupWorkers)
+	out := make([]result, len(satGroups))
+	var wg sync.WaitGroup
+	var failed int64
+
+	for i, g := range satGroups {
+		wg.Add(1)
+		go func(i int, group, label string) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+
+			els, err := fetchOneGroup(ctx, client, group)
+			if err != nil {
+				atomic.AddInt64(&failed, 1)
+				// FALL BACK TO THIS GROUP'S OWN CACHED COPY.
+				//
+				// CelesTrak answers 403 "GP data has not updated since your last
+				// successful download" per group per client. That is a cache
+				// directive, not a rejection — and skipping the group on it makes
+				// the satellite count silently drop by whatever that group held.
+				// It is how Starlink, the ISS and the visible set all vanished at
+				// once while the layer reported no error at all.
+				if cached := loadGroup(group); len(cached) > 0 {
+					out[i] = result{idx: i, label: label, els: cached}
+				}
+				return
+			}
+			saveGroup(group, els)
+			out[i] = result{idx: i, label: label, els: els}
+		}(i, g.group, g.label)
+	}
+	wg.Wait()
+
+	// Merge in declaration order so the first group claiming an object wins its
+	// label. Dedupe on NORAD id, which is the actual identity — object names
+	// repeat and change.
+	seen := make(map[int]bool, 12000)
+	merged := make([]tleElement, 0, 12000)
+	for _, r := range out {
+		for _, e := range r.els {
+			if e.NoradID == 0 || seen[e.NoradID] {
+				continue
+			}
+			seen[e.NoradID] = true
+			e.Constellation = r.label
+			merged = append(merged, e)
+		}
+	}
+
+	if len(merged) == 0 {
+		return nil, fmt.Errorf("celestrak: all %d groups failed", len(satGroups))
+	}
+	if n := atomic.LoadInt64(&failed); n > 0 {
+		// Not an error — the merge succeeded — but a silent partial layer is
+		// exactly what this whole function exists to stop happening.
+		slog.Warn("some satellite groups unavailable, used cache where possible",
+			"failed_groups", n, "of", len(satGroups), "objects", len(merged))
+	}
+	return merged, nil
+}
+
+// Per-group disk cache. One file each, so a 403 on Starlink cannot cost us the
+// ISS, and a restart during a throttle window still has elements to propagate.
+func groupCachePath(group string) string {
+	return filepath.Join("cache", "celestrak-"+group+".json")
+}
+
+func loadGroup(group string) []tleElement {
+	b, err := os.ReadFile(groupCachePath(group))
+	if err != nil {
+		return nil
+	}
+	var els []tleElement
+	if json.Unmarshal(b, &els) != nil {
+		return nil
+	}
+	return els
+}
+
+func saveGroup(group string, els []tleElement) {
+	if len(els) == 0 {
+		return
+	}
+	b, err := json.Marshal(els)
+	if err != nil {
+		return
+	}
+	_ = os.MkdirAll("cache", 0o755)
+	// Temp-then-rename: a partial write must never become the cache.
+	tmp := groupCachePath(group) + ".tmp"
+	if os.WriteFile(tmp, b, 0o644) == nil {
+		_ = os.Rename(tmp, groupCachePath(group))
+	}
+}
+
+func fetchOneGroup(ctx context.Context, client *http.Client, group string) ([]tleElement, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		fmt.Sprintf(celestrakGroupURL, group), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", userAgent)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	// 403 here is CelesTrak's "GP data has not updated since your last
+	// successful download" cache directive, not a rejection. At group level it
+	// simply means skip this one.
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("group %s: status %d", group, resp.StatusCode)
+	}
+
+	var els []tleElement
+	if err := json.NewDecoder(resp.Body).Decode(&els); err != nil {
+		return nil, fmt.Errorf("group %s: decode: %w", group, err)
+	}
+	return els, nil
 }
 
 // viaFallback loads elements from the mirror after the primary failed.
@@ -231,7 +390,18 @@ func (s *Satellites) viaFallback(ctx context.Context, primaryErr error) error {
 	}
 	s.elements = els
 	s.fetched = time.Now()
-	s.saveDisk(els)
+	s.fromFallback = true
+
+	// THE FALLBACK RESULT IS DELIBERATELY NOT WRITTEN TO DISK.
+	//
+	// It had been, and it poisoned the cache: the mirror pages at 100/50/20 and
+	// returned 50 objects, those 50 were persisted, and the six-hour cache then
+	// served them happily while CelesTrak — which was working the whole time —
+	// was never retried. The layer sat at 50 satellites out of ten thousand and
+	// reported no error, because from its own point of view nothing had failed.
+	//
+	// The disk cache exists to survive a restart with GOOD elements. Degraded
+	// data is worth using right now and never worth remembering.
 	return nil
 }
 
@@ -265,10 +435,14 @@ func (s *Satellites) Fetch(ctx context.Context) ([]Point, error) {
 			Alt:   &altM,
 			Time:  now,
 			Props: map[string]any{
-				"norad_id":    e.NoradID,
-				"object_id":   e.ID,
-				"altitude_km": math.Round(altKm),
-				"period_min":  math.Round(1440 / e.MeanMotion),
+				// The constellation is what makes ten thousand dots answerable:
+				// "where is GPS", "how dense is Starlink", "what is
+				// geostationary above me". It also feeds the colour-by control.
+				"constellation": e.Constellation,
+				"norad_id":      e.NoradID,
+				"object_id":     e.ID,
+				"altitude_km":   math.Round(altKm),
+				"period_min":    math.Round(1440 / e.MeanMotion),
 			},
 		})
 	}
@@ -293,10 +467,10 @@ func (s *Satellites) Fetch(ctx context.Context) ([]Point, error) {
 // it is worth seeing the geometry explicitly.
 func propagate(e tleElement, t time.Time) (lat, lon, altKm float64, ok bool) {
 	const (
-		muEarth  = 398600.4418 // km^3/s^2, standard gravitational parameter
-		rEarth   = 6378.137    // km, equatorial radius
-		twoPi    = 2 * math.Pi
-		deg2rad  = math.Pi / 180
+		muEarth = 398600.4418 // km^3/s^2, standard gravitational parameter
+		rEarth  = 6378.137    // km, equatorial radius
+		twoPi   = 2 * math.Pi
+		deg2rad = math.Pi / 180
 	)
 
 	if e.MeanMotion <= 0 {
