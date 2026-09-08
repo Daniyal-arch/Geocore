@@ -9,6 +9,7 @@ package feed
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -57,6 +58,21 @@ type Route struct {
 	Label    string         `json:"label,omitempty"`
 	Segments []Segment      `json:"segments"`
 	Props    map[string]any `json:"props,omitempty"`
+}
+
+// Elementer is an OPTIONAL interface for a source whose data is better sent to
+// the client as a MODEL than as an answer.
+//
+// Satellites are the case this exists for. Serving positions means 12,000 points
+// — 3.2 MB — every ten seconds, because everything has moved. Serving the
+// orbital elements instead is 12,000 records ONCE PER REFRESH, from which the
+// client computes positions locally at whatever rate it likes.
+//
+// The distinction is worth naming: most feeds report observations, which only
+// the server can know. An orbit is a rule, and a rule travels far better than
+// the values it generates.
+type Elementer interface {
+	Elements() json.RawMessage
 }
 
 // Router is an OPTIONAL interface, in the same style as Timeouter: a Source

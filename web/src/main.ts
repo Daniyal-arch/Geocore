@@ -9,6 +9,7 @@ import {
   ROUTE_SOURCES,
   getAllRoutes,
   getBbox,
+  getElements,
   type Point,
   type Trail,
   type Route,
@@ -27,6 +28,7 @@ import {
 } from "./symbols";
 import { billboardFor, blankIcons, hasIcon, ICON_NAMES } from "./billboards";
 import { createScene, ALT_EXAGGERATION, type Picked } from "./scene";
+import type { OrbitElement } from "./orbits";
 
 const REFRESH_MS = 10_000;
 
@@ -49,6 +51,9 @@ const state = {
   expanded: null as string | null,
   /** Bumped per source when its styling changes, to force a rebuild. */
   styleRev: new Map<string, number>(),
+  /** Orbital elements, refreshed on the feed's own long interval. */
+  orbits: [] as OrbitElement[],
+  orbitsAt: 0,
   /** Latest per-feed status from /feeds, for counts and error badges. */
   feeds: new Map<string, FeedStatus>(),
 };
@@ -74,6 +79,10 @@ const lastPulled = new Map<string, number>();
 function dueSources(): string[] {
   const now = Date.now();
   return state.sources.filter((src) => {
+    // SATELLITES ARE NEVER PULLED AS POSITIONS. They arrive as orbits and are
+    // propagated in the browser; asking for positions too would download 3.2 MB
+    // every ten seconds to draw a layer that is already on screen and moving.
+    if (src === "satellites") return false;
     // Never seen it: always pull, whatever the cadence.
     if (!state.data.has(src)) return true;
     const secs = state.feeds.get(src)?.interval_seconds ?? 0;
@@ -279,6 +288,7 @@ async function setDetail(source: string | null) {
 }
 
 let detailBusy = false;
+let orbitsBusy = false;
 
 async function loadDetail() {
   const source = state.detail;
@@ -587,6 +597,30 @@ async function refresh() {
     const stale = feeds.feeds.filter((f) => f.error && f.count > 0).length;
     if (down) setStatus(`${feeds.feeds.length - down} live · ${down} down`, "err");
     else if (stale) setStatus(`${feeds.feeds.length - stale} live · ${stale} stale`, "warn");
+
+    /**
+     * SATELLITES COME AS ORBITS, NOT POSITIONS.
+     *
+     * Refreshed on the feed's own cadence rather than the tick: the elements
+     * change when CelesTrak revises them, every few hours. Fetching positions
+     * instead meant 3.2 MB every ten seconds — about 19 MB a minute — to move
+     * dots the browser can move itself.
+     */
+    if (state.sources.includes("satellites")) {
+      const stale = Date.now() - state.orbitsAt > 30 * 60 * 1000;
+      if (stale && !orbitsBusy) {
+        orbitsBusy = true;
+        try {
+          state.orbits = await getElements<OrbitElement[]>("satellites");
+          state.orbitsAt = Date.now();
+        } catch (err) {
+          console.warn("[orbits] fetch failed", err);
+        } finally {
+          orbitsBusy = false;
+        }
+      }
+      scene.setOrbits(state.orbits, state.visible.has("satellites"));
+    }
 
     const wanted = state.sources.filter((s) => TRAIL_SOURCES.includes(s));
     const due = dueSources();

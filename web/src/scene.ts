@@ -53,6 +53,7 @@ import {
 
 import type { Billboard } from "cesium";
 import type { Point, Route, Trail } from "./api";
+import { propagate, type OrbitElement } from "./orbits";
 import { symbolFor, sizeFor, colorFor, rangeFor, RANGE } from "./symbols";
 import { billboardFor, BILLBOARD_PX, noseOffsetDeg, billboardCacheSize } from "./billboards";
 
@@ -155,6 +156,12 @@ export interface Scene {
   setDetail(source: string | null, points: Point[], exaggerate: boolean): void;
   /** The camera's current view bounds, for a bbox request. */
   viewBounds(): { minLon: number; minLat: number; maxLon: number; maxLat: number } | null;
+  /**
+   * Drive the satellite layer from ORBITS rather than positions.
+   *
+   * Built once, then advanced in place — no rebuild, no refetch.
+   */
+  setOrbits(els: OrbitElement[], visible: boolean): void;
   /** Register a raster overlay. Added hidden; toggle with showOverlay. */
   addOverlay(id: string, url: string, maxZoom: number, credit: string): void;
   showOverlay(id: string, on: boolean): void;
@@ -989,9 +996,117 @@ export function createScene(container: HTMLElement): Scene {
     };
   }
 
+  /* --------------------------------------------------------------- orbits */
+
+  /**
+   * The satellite layer, propagated locally.
+   *
+   * WHY THIS IS NOT JUST ANOTHER LAYER
+   * Every other layer is a list of positions the server observed. Satellites are
+   * a list of ORBITS, and the difference changes what the client has to do:
+   * instead of downloading 3.2 MB of new positions every ten seconds and
+   * rebuilding twelve thousand primitives, the points are built ONCE and their
+   * positions advanced in place on a timer.
+   *
+   * Updating a position is a buffer write. Rebuilding a collection re-uploads
+   * the whole vertex buffer to the GPU. At 12,000 objects, every ten seconds,
+   * that gap is the difference between a smooth globe and a stuttering one.
+   */
+  let orbitEls: OrbitElement[] = [];
+  let orbitPrims: Array<{ position: Cartesian3; show: boolean } | null> = [];
+  const orbitPoints = scene.primitives.add(
+    new PointPrimitiveCollection(),
+  ) as PointPrimitiveCollection;
+
+  function setOrbits(els: OrbitElement[], visible: boolean) {
+    orbitPoints.show = visible;
+
+    // Rebuild only when the element set itself changed — every six hours or so,
+    // not every tick.
+    if (els !== orbitEls) {
+      orbitEls = els;
+      orbitPoints.removeAll();
+      orbitPrims = [];
+
+      const now = Date.now();
+      for (const e of els) {
+        const pos = propagate(e, now);
+        if (!pos) {
+          orbitPrims.push(null);
+          continue;
+        }
+        const sym = symbolFor("satellites", {
+          id: "",
+          lat: pos.lat,
+          lon: pos.lon,
+          time: "",
+          props: { constellation: e.CONSTELLATION },
+        } as unknown as Point);
+        const c = sym.color;
+
+        const pp = orbitPoints.add({
+          position: Cartesian3.fromDegrees(pos.lon, pos.lat, pos.altM),
+          color: Color.fromBytes(c[0], c[1], c[2], 225),
+          pixelSize: Math.max(3, Math.min(8, sym.size * 0.3)),
+          outlineColor: Color.fromBytes(0, 0, 0, 120),
+          outlineWidth: 0.5,
+          distanceDisplayCondition: new DistanceDisplayCondition(
+            0,
+            rangeFor("satellites", {
+              props: { constellation: e.CONSTELLATION },
+            } as unknown as Point),
+          ),
+          scaleByDistance: new NearFarScalar(1e6, 1.3, 3.2e7, 0.55),
+          id: {
+            source: "satellites",
+            point: {
+              id: `sat-${e.NORAD_CAT_ID}`,
+              lat: pos.lat,
+              lon: pos.lon,
+              alt: pos.altM,
+              label: e.OBJECT_NAME,
+              time: new Date().toISOString(),
+              props: {
+                constellation: e.CONSTELLATION,
+                norad_id: e.NORAD_CAT_ID,
+                altitude_km: Math.round(pos.altM / 1000),
+                period_min: Math.round(1440 / e.MEAN_MOTION),
+              },
+            },
+          } as unknown as Picked,
+        });
+        orbitPrims.push(pp as unknown as { position: Cartesian3; show: boolean });
+      }
+    }
+  }
+
+  /**
+   * Advance every satellite. Four times a second, not every frame.
+   *
+   * At 7.5 km/s a quarter-second step is under two kilometres, which is far
+   * below a pixel at any distance this layer is read from — so a higher rate
+   * buys nothing visible and costs twelve thousand position writes per frame.
+   */
+  let lastOrbitTick = 0;
+  scene.preRender.addEventListener(() => {
+    if (!orbitPoints.show || orbitEls.length === 0) return;
+    const now = Date.now();
+    if (now - lastOrbitTick < 250) return;
+    lastOrbitTick = now;
+
+    for (let i = 0; i < orbitEls.length; i++) {
+      const prim = orbitPrims[i];
+      if (!prim) continue;
+      const pos = propagate(orbitEls[i], now);
+      if (!pos) continue;
+      prim.position = Cartesian3.fromDegrees(pos.lon, pos.lat, pos.altM);
+    }
+  });
+
   return {
     viewer,
     sync,
+    setOrbits,
     setDetail,
     viewBounds,
     addOverlay,

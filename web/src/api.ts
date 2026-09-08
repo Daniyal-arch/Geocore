@@ -166,6 +166,15 @@ export const getBbox = (
       `?min_lon=${b.minLon}&min_lat=${b.minLat}&max_lon=${b.maxLon}&max_lat=${b.maxLat}`,
   );
 
+/**
+ * The MODEL behind a feed, instead of its positions.
+ *
+ * Only satellites publish one today. See orbits.ts for why this matters: it is
+ * the difference between 3.2 MB every ten seconds and 2 MB every six hours.
+ */
+export const getElements = <T>(source: string) =>
+  get<T>(`/feeds/${encodeURIComponent(source)}/elements`);
+
 export const getRoutes = (source: string) =>
   get<RoutesResponse>(`/feeds/${encodeURIComponent(source)}/routes`);
 

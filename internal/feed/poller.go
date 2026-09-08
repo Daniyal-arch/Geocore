@@ -2,6 +2,7 @@ package feed
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"sync"
 	"time"
@@ -26,6 +27,7 @@ type Store interface {
 	Set(source string, points []Point)
 	SetErr(source string, err error)
 	SetRoutes(source string, routes []Route)
+	SetElements(source string, raw json.RawMessage)
 }
 
 // Poller runs every source on its own schedule, forever, in the background.
@@ -209,6 +211,14 @@ func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) {
 	}
 
 	p.store.Set(src.Name(), points)
+
+	// A source that publishes a model as well as positions hands it over on the
+	// same poll. Cheap: the source has already built it.
+	if e, ok := src.(Elementer); ok {
+		if raw := e.Elements(); len(raw) > 0 {
+			p.store.SetElements(src.Name(), raw)
+		}
+	}
 
 	// A source that also produces line geometry gets a second call, on the same
 	// schedule. Its failure is logged but does NOT discard the points that just

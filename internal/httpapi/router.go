@@ -75,6 +75,10 @@ type listOverlaysOutput struct {
 	}
 }
 
+type getElementsInput struct {
+	Source string `path:"source" doc:"Feed identifier. Only sources that publish a model have elements — currently satellites." example:"satellites"`
+}
+
 type getRoutesInput struct {
 	Source string `path:"source" doc:"Feed identifier. Only feeds with line geometry have routes — currently submarine_cables." example:"submarine_cables"`
 }
@@ -198,6 +202,32 @@ func New(s *store.Store, intervals map[string]time.Duration) http.Handler {
 		out.Body.Overlays = ov
 		out.Body.Total = len(ov)
 		return out, nil
+	})
+
+	// -- elements ------------------------------------------------------------
+	huma.Register(api, huma.Operation{
+		OperationID: "get-elements",
+		Method:      http.MethodGet,
+		Path:        "/feeds/{source}/elements",
+		Summary:     "The model behind a feed, instead of its positions",
+		Description: "Some feeds are better described by a rule than by an " +
+			"answer. Satellites publish orbital elements: 12,000 orbits that " +
+			"change every few hours, from which a client computes positions " +
+			"locally at any rate it likes. Fetching positions instead means " +
+			"3.2 MB every ten seconds, because everything has moved. Feeds with " +
+			"no model return 404.",
+		Tags: []string{"Feeds"},
+	}, func(ctx context.Context, in *getElementsInput) (*huma.StreamResponse, error) {
+		raw := s.Elements(in.Source)
+		if len(raw) == 0 {
+			return nil, huma.Error404NotFound("no model published for feed: " + in.Source)
+		}
+		return &huma.StreamResponse{
+			Body: func(hctx huma.Context) {
+				hctx.SetHeader("Content-Type", "application/json")
+				_, _ = hctx.BodyWriter().Write(raw)
+			},
+		}, nil
 	})
 
 	// -- routes --------------------------------------------------------------

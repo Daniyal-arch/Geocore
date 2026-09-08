@@ -567,3 +567,35 @@ func gmstFrom(t time.Time) float64 {
 	}
 	return g * math.Pi / 180
 }
+
+// Elements satisfies the optional Elementer interface.
+//
+// WHY THE CLIENT GETS ORBITS RATHER THAN POSITIONS
+// Propagated positions for 12,000 satellites are 3.2 MB, and every one of them
+// is stale ten seconds later — so the browser was downloading, parsing and
+// rebuilding 3.2 MB every ten seconds just to keep dots moving. That is roughly
+// 19 MB a minute to display something the client could have computed itself.
+//
+// The elements are the same 12,000 objects expressed as ORBITS, which change
+// only when CelesTrak revises them — every six hours, and usually less. The
+// client propagates locally at frame rate, which is both far cheaper and
+// smoother than ten-second jumps.
+//
+// The trade is that the propagation model now has to exist in two places. It is
+// worth it: this is the difference between a layer that costs 19 MB a minute
+// and one that costs 2 MB every six hours.
+func (s *Satellites) Elements() json.RawMessage {
+	// A plain Mutex, not RWMutex — this type already uses one, and Elements is
+	// called once per poll rather than per request.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if len(s.elements) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(s.elements)
+	if err != nil {
+		return nil
+	}
+	return raw
+}

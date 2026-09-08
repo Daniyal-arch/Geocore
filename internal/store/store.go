@@ -11,6 +11,7 @@
 package store
 
 import (
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -51,13 +52,18 @@ type Store struct {
 	// not a point and squeezing one into the other is how you end up with a
 	// cable rendered as 40 disconnected dots.
 	routes map[string][]feed.Route
+	// elements is the raw model a source can publish instead of positions —
+	// currently orbital elements. Stored opaquely: the store has no business
+	// knowing what a satellite is.
+	elements map[string]json.RawMessage
 }
 
 func New() *Store {
 	return &Store{
-		data:   make(map[string]Snapshot),
-		trails: make(map[string]trailsFor),
-		routes: make(map[string][]feed.Route),
+		data:     make(map[string]Snapshot),
+		trails:   make(map[string]trailsFor),
+		routes:   make(map[string][]feed.Route),
+		elements: make(map[string]json.RawMessage),
 	}
 }
 
@@ -139,4 +145,18 @@ func (s *Store) Routes(source string) []feed.Route {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.routes[source]
+}
+
+// SetElements replaces a source's published model.
+func (s *Store) SetElements(source string, raw json.RawMessage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.elements[source] = raw
+}
+
+// Elements returns a source's published model, or nil.
+func (s *Store) Elements(source string) json.RawMessage {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.elements[source]
 }
