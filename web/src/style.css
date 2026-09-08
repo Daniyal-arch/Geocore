@@ -100,6 +100,10 @@ html, body {
 /* ----------------------------------------------------------------- panel */
 #panel {
   position: absolute; top: 56px; left: 14px; z-index: 10;
+  /* The list outgrew the window: with 22 layers the last few sat below the
+     fold with nothing to indicate they existed. Cap it and scroll. */
+  max-height: calc(100vh - 90px);
+  display: flex; flex-direction: column;
   box-shadow: 0 12px 40px rgba(0,0,0,.5);
   width: 232px;
   background: var(--panel);
@@ -115,6 +119,23 @@ html, body {
 }
 .phead { border-bottom: 1px solid var(--line); }
 .pfoot { border-top: 1px solid var(--line); font-size: 9px; opacity: .6; }
+
+/* THE LIST OUTGREW THE WINDOW. With 22 layers the last few sat below the fold
+   with nothing to indicate they existed — the panel simply ended mid-list.
+   Scrolling the ROWS rather than the whole panel keeps the "Layers" header and
+   the footer hint pinned while everything stays reachable. */
+#legend {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+#legend::-webkit-scrollbar { width: 8px; }
+#legend::-webkit-scrollbar-thumb {
+  background: rgba(120, 150, 165, .35); border-radius: 4px;
+}
+#legend::-webkit-scrollbar-thumb:hover { background: rgba(120, 150, 165, .6); }
+#legend::-webkit-scrollbar-track { background: transparent; }
 
 .legend-row {
   display: flex; align-items: center; gap: 9px; width: 100%;
@@ -176,7 +197,8 @@ html, body {
 .lpanel select:disabled { color: var(--muted); }
 
 .lkey { display: flex; align-items: center; gap: 7px; padding: 1.5px 0; }
-.lsw { width: 9px; height: 9px; border-radius: 2px; flex: none; }
+.lsw { width: 12px; height: 12px; border-radius: 3px; flex: none;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.45); }
 .lkt { flex: 1; font-size: 11px; text-transform: capitalize; }
 .lkn {
   font-family: var(--mono); font-size: 10px; color: var(--muted);

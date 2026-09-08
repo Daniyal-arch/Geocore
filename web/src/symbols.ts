@@ -28,6 +28,15 @@ export interface Symbol {
    */
   defaultOn?: boolean;
   /**
+   * The property a layer is categorised by out of the box.
+   *
+   * Without this, every layer opened on "severity (default)" and the viewer had
+   * to guess which property was worth colouring by before seeing any categories
+   * at all. The layer knows its own answer; asking the viewer to find it was
+   * making a discoverable feature undiscoverable.
+   */
+  categoryProp?: string;
+  /**
    * Render as plain points rather than icons.
    *
    * Icons are billboards, and billboards are the expensive primitive: more
@@ -52,6 +61,7 @@ export interface Symbol {
 
 export const SYMBOLS: Record<string, Symbol> = {
   adsb_civil: {
+    categoryProp: "origin_country",
     defaultOn: true,
     icon: "plane",
     rotates: true,
@@ -71,6 +81,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     rotates: true,
   },
   gfw_ais_gaps: {
+    categoryProp: "flag",
     defaultOn: true,
     // A vessel that stopped transmitting. A warning triangle said "something is
     // wrong here" — true of half the layers on this globe. A struck-through
@@ -83,6 +94,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Vessels gone dark",
   },
   gfw_encounters: {
+    categoryProp: "encounter_type",
     defaultOn: true,
     // Two vessels meeting. A dot cannot say "two of something came together";
     // opposed arrows can.
@@ -92,6 +104,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Encounters at sea",
   },
   ais_vessels: {
+    categoryProp: "ship_type",
     defaultOn: true,
     // NOT dense any more. Ten thousand identical dots is a scatter plot of
     // where AIS receivers are, not a picture of shipping — and it threw away
@@ -104,6 +117,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Vessels (AIS)",
   },
   satellites: {
+    categoryProp: "constellation",
     defaultOn: true,
     // DENSE, because there are twelve thousand of them.
     //
@@ -132,6 +146,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Cyclones",
   },
   ucdp_conflict: {
+    categoryProp: "violence",
     defaultOn: true,
     icon: "triangle-alert",
     size: 24,
@@ -145,6 +160,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Traffic (on demand)",
   },
   gdacs_disasters: {
+    categoryProp: "alert_level",
     defaultOn: true,
     icon: "triangle-alert",
     size: 26,
@@ -152,6 +168,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Disasters",
   },
   nws_alerts: {
+    categoryProp: "severity",
     defaultOn: true,
     icon: "cloud-lightning",
     size: 26,
@@ -183,6 +200,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Volcanoes",
   },
   firms_fires: {
+    categoryProp: "confidence",
     defaultOn: true,
     dense: true,
     icon: "flame",
@@ -194,6 +212,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Active fires (global)",
   },
   nifc_wildfires: {
+    categoryProp: "kind",
     defaultOn: true,
     icon: "flame",
     size: 26,
@@ -215,6 +234,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Submarine cables",
   },
   power_plants: {
+    categoryProp: "fuel",
     dense: true,
     icon: "zap",
     size: 18,
@@ -229,6 +249,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Airports",
   },
   nasa_eonet: {
+    categoryProp: "category",
     defaultOn: true,
     icon: "flame",
     size: 26,
@@ -635,12 +656,21 @@ export function rangeFor(source: string, p: Point): number {
        * interesting part rather than an obstruction.
        */
       const c = String(p.props?.constellation ?? "");
-      if (c === "space station") return RANGE.ALWAYS;
-      if (c === "GPS" || c === "Galileo" || c === "GLONASS" || c === "BeiDou") {
-        return RANGE.ALWAYS;
-      }
-      if (c === "visible" || c === "geostationary") return RANGE.CONTINENTAL;
-      return RANGE.REGIONAL;
+      /**
+       * Everything EXCEPT Starlink is visible from orbit.
+       *
+       * The previous thresholds were measured against the wrong distance: at a
+       * whole-globe view the camera is ~26,000 km out, which is already past
+       * CONTINENTAL, so the geostationary and naked-eye sets were culled before
+       * they could be seen and the layer looked empty at exactly the zoom people
+       * open it at. Satellites are points and points are cheap; roughly a
+       * thousand of them is a shell you can read.
+       *
+       * Starlink stays back because it is 10,957 of the 12,000 and drowns
+       * everything else — it appears as you come in.
+       */
+      if (c === "Starlink") return RANGE.CONTINENTAL;
+      return RANGE.ALWAYS;
     }
 
     case "ucdp_conflict": {

@@ -344,6 +344,15 @@ function layerPanel(source: string): HTMLElement {
 
   // Satellites carry no point list — see the count above — so their categories
   // come from the elements directly rather than from positions we never hold.
+  // EVERY LAYER ARRIVES CATEGORISED, not just the ones somebody configured.
+  // Opening a panel used to show "severity (default)" and nothing else until the
+  // viewer guessed which property mattered — which made a discoverable feature
+  // undiscoverable. The layer knows its own answer; apply it on first open.
+  if (!getLayerStyle(source)) {
+    const want = (SYMBOLS[source] ?? DEFAULT_SYMBOL).categoryProp;
+    if (want) applyStyle(source, want, false);
+  }
+
   const points =
     source === "satellites"
       ? state.orbits.map(
@@ -476,7 +485,7 @@ function bumpStyle(source: string) {
 }
 
 /** Assign a palette to the discovered categories and rebuild the layer. */
-function applyStyle(source: string, prop: string) {
+function applyStyle(source: string, prop: string, rebuild = true) {
   if (!prop) {
     setLayerStyle(source, null);
   } else {
@@ -485,7 +494,9 @@ function applyStyle(source: string, prop: string) {
     cats.forEach((c, i) => colors.set(c.value, CATEGORY_PALETTE[i % CATEGORY_PALETTE.length]));
     setLayerStyle(source, { prop, colors });
   }
-  bumpStyle(source);
+  // Skipped when called while BUILDING the panel: bumpStyle re-renders the
+  // legend, and re-entering renderLegend from inside itself loops.
+  if (rebuild) bumpStyle(source);
 }
 
 function renderStats() {
