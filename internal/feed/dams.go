@@ -2,7 +2,6 @@ package feed
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -124,21 +123,16 @@ func toMetres(v float64, unit string) (float64, bool) {
 }
 
 func (d *Dams) Fetch(ctx context.Context) ([]Point, error) {
-	body, err := cachedBody("dams", damCacheFile, damCacheTTL, func() ([]byte, error) {
-		return d.query(ctx)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("dams: %w", err)
-	}
-
 	// A SPARQL query that exceeds the server's time budget returns HTTP 200 with
-	// TRUNCATED JSON — the connection simply stops mid-array. A decode error here
-	// usually means the query got slower or we are being throttled, not that the
-	// schema changed, so the byte count is worth reporting.
+	// TRUNCATED JSON — the connection simply stops mid-array. A decode error from
+	// here usually means the query got slower or we are being throttled, not that
+	// the schema changed. cachedJSON reports the byte count, which is the one
+	// number that distinguishes the two.
 	var out sparqlResponse
-	if err := json.Unmarshal(body, &out); err != nil {
-		return nil, fmt.Errorf("dams: decode %d bytes (query may have timed out server-side): %w",
-			len(body), err)
+	if err := cachedJSON("dams", damCacheFile, damCacheTTL, func() ([]byte, error) {
+		return d.query(ctx)
+	}, &out); err != nil {
+		return nil, fmt.Errorf("dams: %w", err)
 	}
 
 	now := time.Now().UTC()

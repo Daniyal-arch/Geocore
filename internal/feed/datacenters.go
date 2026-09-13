@@ -2,7 +2,6 @@ package feed
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -75,16 +74,11 @@ type peeringDBResponse struct {
 }
 
 func (d *Datacenters) Fetch(ctx context.Context) ([]Point, error) {
-	body, err := cachedBody("datacenters", dcCacheFile, dcCacheTTL, func() ([]byte, error) {
-		return getBody(ctx, d.client, peeringDBURL)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("datacenters: %w", err)
-	}
-
 	var out peeringDBResponse
-	if err := json.Unmarshal(body, &out); err != nil {
-		return nil, fmt.Errorf("datacenters: decode %d bytes: %w", len(body), err)
+	if err := cachedJSON("datacenters", dcCacheFile, dcCacheTTL, func() ([]byte, error) {
+		return getBody(ctx, d.client, peeringDBURL)
+	}, &out); err != nil {
+		return nil, fmt.Errorf("datacenters: %w", err)
 	}
 
 	now := time.Now().UTC()

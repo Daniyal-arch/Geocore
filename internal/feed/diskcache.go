@@ -2,6 +2,7 @@ package feed
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -38,6 +39,12 @@ import (
 //     to cache" — that still makes the request that gets us throttled.
 //   - A STALE CACHE BEATS AN EMPTY LAYER. If the upstream is down, a day-old
 //     list of datacenters is still true; zero datacenters is a lie.
+//   - NOTHING IS CACHED UNTIL IT DECODES. Both of these upstreams truncate a
+//     response mid-record and return it as HTTP 200 — measured on PeeringDB at
+//     201 KB and 654 KB into two different pages. A truncated body written to
+//     disk would then be served for its entire TTL, failing to decode every
+//     single time, and the layer would stay empty for a day while the cache
+//     looked healthy.
 
 const cacheDir = "cache"
 
@@ -77,30 +84,47 @@ func saveCache(name string, b []byte) {
 	}
 }
 
-// cachedBody fetches through the cache: a copy younger than ttl is returned
-// without touching the network, a successful download replaces it, and a failed
-// download falls back to whatever is on disk however old it is.
+// cachedJSON fetches through the cache and decodes into v: a copy younger than
+// ttl is used without touching the network, a successful download replaces it,
+// and a failed download falls back to whatever is on disk however old it is.
+//
+// Decoding lives HERE rather than in the caller because the cache write has to
+// happen on the far side of it — see the third rule above.
 //
 // source names the feed in log lines; name is the cache filename.
-func cachedBody(source, name string, ttl time.Duration,
-	download func() ([]byte, error)) ([]byte, error) {
+func cachedJSON(source, name string, ttl time.Duration,
+	download func() ([]byte, error), v any) error {
 
 	if b, age, ok := loadCache(name); ok && age < ttl {
-		return b, nil
+		if json.Unmarshal(b, v) == nil {
+			return nil
+		}
+		// A cached copy that no longer decodes is worse than no cache: left
+		// alone it would serve the same failure until the TTL expired. Fall
+		// through to the network and let a good download replace it.
+		slog.Warn("cached copy did not decode, refetching",
+			"source", source, "cache", name)
 	}
 
 	b, err := download()
 	if err == nil {
-		saveCache(name, b)
-		return b, nil
+		if derr := json.Unmarshal(b, v); derr != nil {
+			err = fmt.Errorf("decode %d bytes: %w", len(b), derr)
+		} else {
+			saveCache(name, b) // only now
+			return nil
+		}
 	}
 
+	// Stale beats empty — but only if the stale copy is itself usable.
 	if cached, age, ok := loadCache(name); ok {
-		slog.Warn("upstream failed, serving cached copy",
-			"source", source, "age", age.Round(time.Minute), "err", err)
-		return cached, nil
+		if json.Unmarshal(cached, v) == nil {
+			slog.Warn("upstream failed, serving cached copy",
+				"source", source, "age", age.Round(time.Minute), "err", err)
+			return nil
+		}
 	}
-	return nil, err
+	return err
 }
 
 // getBody performs a plain GET and reads the whole response.
