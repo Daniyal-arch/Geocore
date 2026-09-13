@@ -847,10 +847,6 @@ export function rangeFor(source: string, p: Point): number {
       return RANGE.CONTINENTAL;
     }
 
-    case "satellites":
-      // The orbital shell IS the world view. Never thin it.
-      return RANGE.ALWAYS;
-
     case "adsb_military":
       // Only ~70 worldwide, and they are the reason people open this.
       return RANGE.ALWAYS;
