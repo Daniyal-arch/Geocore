@@ -91,15 +91,25 @@ func main() {
 	reg.Add(feed.NewGFWGaps(os.Getenv("GFW_API_KEY")))            // vessels going dark, 6 h
 	reg.Add(feed.NewGFWEncounters(os.Getenv("GFW_API_KEY")))      // meetings at sea, 6 h
 
+	reg.Add(feed.NewAurora())                             // aurora forecast, 5 min (NOAA SWPC OVATION)
+	reg.Add(feed.NewDatacenters())                        // datacenters, 24 h     (PeeringDB)
+	reg.Add(feed.NewDams())                               // dams, weekly          (Wikidata, CC0)
+	reg.Add(feed.NewConflict())                           // armed conflict, 12 h (UCDP GED)
+	reg.Add(feed.NewTraffic(os.Getenv("TOMTOM_API_KEY"))) // traffic, on demand only
+
 	// The API advertises each feed's cadence so clients can stop re-fetching a
 	// 24-hour catalogue every ten seconds.
+	//
+	// BUILT AFTER THE LAST Add, and that ordering is load-bearing. A source
+	// registered below this loop is absent from the map, and a missing key
+	// reads back as a zero Duration — which the API publishes as
+	// `interval_seconds: 0`, telling clients there is no cadence to respect.
+	// Dams are refreshed weekly; advertised as zero they would be re-fetched
+	// continuously.
 	intervals := make(map[string]time.Duration, len(reg.All()))
 	for _, src := range reg.All() {
 		intervals[src.Name()] = src.Interval()
 	}
-
-	reg.Add(feed.NewConflict())                           // armed conflict, 12 h (UCDP GED)
-	reg.Add(feed.NewTraffic(os.Getenv("TOMTOM_API_KEY"))) // traffic, on demand only
 
 	// Sources that answer a REGION live rather than being filtered from the
 	// store. Discovered by interface, so registering one is the only step.
