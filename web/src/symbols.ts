@@ -145,6 +145,32 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [244, 114, 182],
     label: "Cyclones",
   },
+  aurora: {
+    defaultOn: true,
+    categoryProp: "hemisphere",
+    dense: true,
+    icon: "snowflake",
+    size: 14,
+    // Aurora green, because that is what it looks like.
+    color: [110, 231, 183],
+    label: "Aurora forecast",
+  },
+  datacenters: {
+    categoryProp: "country",
+    dense: true,
+    icon: "circle-dot",
+    size: 16,
+    color: [129, 140, 248],
+    label: "Datacenters",
+  },
+  dams: {
+    categoryProp: "country",
+    dense: true,
+    icon: "droplets",
+    size: 16,
+    color: [96, 165, 250],
+    label: "Dams",
+  },
   ucdp_conflict: {
     categoryProp: "violence",
     defaultOn: true,
@@ -360,6 +386,16 @@ export function symbolFor(source: string, p?: Point): Symbol {
 
 /** Size scaled by magnitude/intensity where the feed carries one. */
 export function sizeFor(source: string, p: Point, base: number): number {
+  if (source === "aurora") {
+    // Probability drives the dot size, so the oval reads as a gradient rather
+    // than a wall of identical marks.
+    const pr = Number(p.props?.probability ?? 0);
+    if (pr > 0) return Math.max(10, Math.min(30, base * (0.6 + pr / 40)));
+  }
+  if (source === "datacenters") {
+    const nets = Number(p.props?.networks ?? 0);
+    if (nets > 0) return Math.max(12, Math.min(34, base * (1 + Math.log10(nets) * 0.5)));
+  }
   if (source === "ucdp_conflict") {
     const d = Number(p.props?.deaths ?? 0);
     // Log scale: fatality counts span 1 to several hundred, and a linear ramp
@@ -671,6 +707,43 @@ export function rangeFor(source: string, p: Point): number {
        */
       if (c === "Starlink") return RANGE.CONTINENTAL;
       return RANGE.ALWAYS;
+    }
+
+    case "aurora": {
+      /**
+       * Probability as significance. A 40% cell is a band you could photograph
+       * from a city; a 10% cell is a smudge on a dark-sky camera. The whole oval
+       * would otherwise read as one uniform ring.
+       */
+      const pr = Number(p.props?.probability ?? 0);
+      if (pr >= 40) return RANGE.ALWAYS;
+      if (pr >= 20) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
+
+    case "datacenters": {
+      /**
+       * Networks present, not floor space. A building where 500 networks meet is
+       * a piece of the internet's skeleton; one with two is a regional facility.
+       * This is the number PeeringDB exists to record and the only honest
+       * measure of importance it gives us.
+       */
+      const nets = Number(p.props?.networks ?? 0);
+      if (nets >= 100) return RANGE.ALWAYS;
+      if (nets >= 20) return RANGE.CONTINENTAL;
+      if (nets >= 5) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "dams": {
+      // Height, the one comparable figure Wikidata carries for these. Many have
+      // no usable value — Wikidata models "unknown" as a blank node — and those
+      // fall to LOCAL rather than being hidden.
+      const h = Number(p.props?.height_m ?? 0);
+      if (h >= 150) return RANGE.ALWAYS;
+      if (h >= 60) return RANGE.CONTINENTAL;
+      if (h >= 20) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
     }
 
     case "ucdp_conflict": {
