@@ -8,9 +8,10 @@ Update the checkbox when a feed lands. See [KEYS.md](KEYS.md) for credentials.
 
 ```
 96  distinct sources found
-15  done          ███████████████░░░░░░░░░░░░░  16%  9,174 live points
- 5  verified, ready to code
-75  blocked or out of scope — every one with a reason below
+22  done          ██████████████████████░░░░░░  23%  ~65,000 live points
+ 4  genuinely remaining — listed below
+ 2  blocked upstream (one dead endpoint, one needs a key)
+68  out of scope — every one with a reason below
 ```
 
 Running progress, verified endpoints and schema traps: [memory/DATA.md](memory/DATA.md).
@@ -47,46 +48,38 @@ the right continents.
 
 ---
 
-## 🔜 Phase 1 remaining — 10
+## 🔜 Genuinely remaining — 4
 
-### Keyless — build these next (3)
-
-> **Endpoints below were re-verified 2026-09-05** — status, size and field names are
-> recorded in [memory/DATA.md](memory/DATA.md). Go straight to code; do not re-check.
->
-> **Gate:** anything over ~5,000 points needs the payload fix first — the frontend
-> currently pulls every point of every source every 10 s. That blocks power plants
-> (35k), datacenters, dams, cables and GBFS.
+Everything here was in the original registry and is still unbuilt. Endpoints were
+verified 2026-09-05; status, size and field names are in
+[memory/DATA.md](memory/DATA.md). Go straight to code, do not re-check.
 
 - [ ] **GBFS bikeshare** — *verified: systems.csv 200, 219 KB.* Two-stage crawl: read the
-  index, then fetch each city's `station_information` + `station_status`. Thousands of
-  points, visually dense. The only multi-endpoint feed so far.
-- [ ] **Protomaps basemap** — frontend asset, not a poller. Needed before the globe renders.
-- [ ] **NOAA SWPC** — *verified 200, 4.5 KB.* **Does not fit `Point`.** Kp is a single global
-  scalar with no location. Needs either a separate `Scalar` concept or rendering as a
-  chrome element rather than a map layer. Decide the model before writing it.
+  index, then fetch each city's `station_information` + `station_status`. The only
+  multi-endpoint feed in the registry. Thousands of points, visually dense.
+- [ ] **NOAA SWPC space weather** — *verified 200, 4.5 KB.* **Does not fit `Point`.** Kp is a
+  single global scalar with no location, so it needs either a `Scalar` concept or
+  rendering as HUD chrome rather than a map layer. Decide the model before writing it.
+- [ ] **Datacenters** — 2,000–4,351 depending on source. Needs a source of record picking.
+- [ ] **Dams** — 704. GOODD/GRanD are the candidates.
 
-### Blocked / changed since the registry was written
+### Blocked upstream, not by us — 2
 
-- [ ] ~~**Meteoalarm** (EU weather alerts)~~ — **legacy feed now returns 404.** Needs a
-  replacement endpoint before EU alert coverage is possible. NWS covers US only.
-- [ ] ~~**Cloudflare Radar**~~ — **requires authentication** (`X-Auth-Key` / Bearer), returns
-  400 without it. Moved to [KEYS.md](KEYS.md); it is no longer a keyless source.
+- [ ] ~~**Meteoalarm** (EU weather alerts)~~ — legacy feed returns **404**. EU alert coverage
+  is impossible until a replacement endpoint is identified; NWS is US-only.
+- [ ] ~~**Cloudflare Radar**~~ — the registry listed it keyless; the live endpoint returns
+  **400** without `X-Auth-Key`/Bearer. Moved to [KEYS.md](KEYS.md).
 
-### Static bundles — ship as files, do not poll (4)
+### Landed since this list was written
 
-- [ ] **Submarine cables** — 712 routes + landing points. *Handler already exists in the private repo.*
-      **The GitHub raw paths now 404**; use `https://www.submarinecablemap.com/api/v3/...`
-      (verified 2026-09-05: cables 744 KB, landing points 361 KB). Routes are LineStrings,
-      which `Point` cannot represent — needs a `Path` concept before the cables land.
-- [ ] **Power plants** — 35,000+ global.
-- [ ] **Datacenters** — 2,000–4,351 depending on source.
-- [ ] **Dams** — 704.
+Submarine cables (routes *and* landing points), power plants, airports, OpenSky civil
+aircraft, NASA FIRMS, AIS vessels, Global Fishing Watch gaps and encounters, UCDP armed
+conflict, TomTom traffic, GVP volcanoes, USGS volcano alerts, NIFC wildfires, EMSC
+earthquakes, and the deforestation raster overlay.
 
-### Needs a free key (2)
-
-- [ ] **OpenSky Network** — civil + military aircraft. **OAuth2 now mandatory.** Handler exists in the private repo but predates the OAuth2 change.
-- [ ] **NASA FIRMS** — active fire detections. Handler exists in the private repo.
+Three needed concepts the original registry did not anticipate, all now in place:
+`Route` for line geometry (cables), `Overlay` for raster tiles (deforestation), and
+`BboxFetcher` for sources that can only answer about a region (traffic).
 
 ---
 
