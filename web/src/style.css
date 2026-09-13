@@ -196,7 +196,34 @@ html, body {
 }
 .lpanel select:disabled { color: var(--muted); }
 
-.lkey { display: flex; align-items: center; gap: 7px; padding: 1.5px 0; }
+/*
+ * THE KEY ROWS ARE <button>, AND A BUTTON NEEDS ITS CHROME REMOVED.
+ *
+ * These had no background, border or colour of their own, so the browser drew
+ * its own control styling: a light grey strip with a bevelled border and near
+ * black text behind every row. Eleven constellations read as eleven greyed-out
+ * form controls rather than as a colour key, and the swatch — the only part
+ * carrying meaning — was the smallest thing in the row.
+ */
+.lkey {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; padding: 3px 6px; margin: 1px 0;
+  appearance: none; -webkit-appearance: none;
+  background: transparent; border: 1px solid transparent; border-radius: 3px;
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.lkey:hover { background: rgba(255,255,255,.07); border-color: rgba(255,255,255,.12); }
+
+/*
+ * An OFF category has to look switched off at a glance, and it did not look
+ * like anything: `.lkey.off` had no rules, so hiding a constellation changed
+ * the globe and left the key identical. The swatch goes hollow — keeping the
+ * colour as an outline so the row is still identifiable — and the text dims.
+ */
+.lkey.off { opacity: .45; }
+.lkey.off .lsw { background: transparent !important; box-shadow: inset 0 0 0 2px currentColor; }
+.lkey.off .lkt { text-decoration: line-through; text-decoration-thickness: 1px; }
+
 .lsw { width: 12px; height: 12px; border-radius: 3px; flex: none;
   box-shadow: 0 0 0 1px rgba(0,0,0,.45); }
 .lkt { flex: 1; font-size: 11px; text-transform: capitalize; }
@@ -204,6 +231,17 @@ html, body {
   font-family: var(--mono); font-size: 10px; color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* Same reset as .lkey — it is a button too, and was rendering as one. */
+.lall {
+  width: 100%; margin-top: 6px; padding: 4px 6px;
+  appearance: none; -webkit-appearance: none;
+  background: transparent; border: 1px dashed rgba(255,255,255,.2);
+  border-radius: 3px; cursor: pointer;
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--muted);
+}
+.lall:hover { color: var(--fg); border-color: rgba(255,255,255,.38); }
 
 .lfull {
   width: 100%; margin-top: 8px; padding: 5px 8px;
