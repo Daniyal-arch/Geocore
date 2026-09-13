@@ -162,6 +162,12 @@ export interface Scene {
    * Built once, then advanced in place — no rebuild, no refetch.
    */
   setOrbits(els: OrbitElement[], visible: boolean): void;
+  /**
+   * Draw the orbit path of one satellite, by NORAD id. null clears it.
+   *
+   * Space stations always have one; this is for whichever else was clicked.
+   */
+  focusOrbit(noradId: number | null): void;
   /** Register a raster overlay. Added hidden; toggle with showOverlay. */
   addOverlay(id: string, url: string, maxZoom: number, credit: string): void;
   showOverlay(id: string, on: boolean): void;
@@ -521,30 +527,6 @@ export function createScene(container: HTMLElement): Scene {
         }
       }
 
-      // ---- satellite tethers, for a FEW satellites only ---------------------
-      //
-      // These used to be drawn for every satellite. That was reasonable at 157
-      // objects and became the single worst thing on the globe at 12,000: a
-      // polyline from every satellite down to the ground, rebuilt every ten
-      // seconds, drawn as a spiked yellow shell that hid the planet entirely.
-      //
-      // A tether answers "how high is that, really" — a question you ask about
-      // the ISS, not about the ten thousandth Starlink. So only the handful of
-      // named landmarks get one.
-      if (source === "satellites" && l.polylines) {
-        for (const p of points) {
-          if (p.alt == null) continue;
-          if (String(p.props?.constellation ?? "") !== "space station") continue;
-          l.polylines.add({
-            positions: [
-              Cartesian3.fromDegrees(p.lon, p.lat, 0),
-              Cartesian3.fromDegrees(p.lon, p.lat, heightOf(p.alt, exaggerate)),
-            ],
-            width: 1,
-            material: lineMaterial(base.color, 0.35),
-          });
-        }
-      }
 
       // ---- markers ----------------------------------------------------------
       const rotates = base.rotates === true;
@@ -1024,18 +1006,120 @@ export function createScene(container: HTMLElement): Scene {
    */
   let orbitEls: OrbitElement[] = [];
   let orbitPrims: Array<{ position: Cartesian3; show: boolean } | null> = [];
-  const orbitPoints = scene.primitives.add(
-    new PointPrimitiveCollection(),
-  ) as PointPrimitiveCollection;
+
+  /**
+   * SATELLITES ARE BILLBOARDS, NOT POINTS — and they are billboards everywhere.
+   *
+   * They used to be a PointPrimitiveCollection, because twelve thousand icons
+   * was ruinous when the whole collection was REBUILT EVERY TEN SECONDS as
+   * positions advanced. That rebuild is gone: elements change every six hours
+   * and positions are now written in place, so the cost that justified points
+   * no longer exists.
+   *
+   * What the points cost instead was consistency. The detail layer ("show all
+   * in view") has always been a BillboardCollection, so the same satellite was
+   * a dot on the globe and a satellite when you asked to see the layer
+   * properly — the shape changed depending on which button you had pressed,
+   * which reads as a rendering bug because it is one.
+   *
+   * The icons are cheap here for a reason worth stating: billboardFor caches on
+   * `icon|colour`, so eleven constellation colours are ELEVEN textures shared by
+   * twelve thousand billboards, not twelve thousand textures.
+   */
+  const orbitBillboards = scene.primitives.add(
+    new BillboardCollection({ scene }),
+  ) as BillboardCollection;
+
+  /**
+   * ORBIT PATHS, FOR A BOUNDED FEW.
+   *
+   * The layer had no tracks at all, which makes twelve thousand marks read as
+   * scattered confetti rather than as things on rails — the one fact about a
+   * satellite that a static dot cannot express.
+   *
+   * Drawing all of them is not a tuning question, it is arithmetic: twelve
+   * thousand paths at 128 samples is 1.5 million vertices, re-swept every time
+   * the elements change. So the rule is the same one the tethers already use —
+   * a path answers "where is that thing going", which you ask about the ISS and
+   * about whatever you just clicked, and never about the ten thousandth
+   * Starlink.
+   *
+   * Space stations get one always, so the feature is visible without having to
+   * discover it. Anything else gets one when you click it.
+   */
+  const orbitTracks = scene.primitives.add(new PolylineCollection()) as PolylineCollection;
+  let orbitFocus: number | null = null;
+
+  /**
+   * One orbit, sampled forward over a full period.
+   *
+   * Drawn with ArcType.NONE and straight segments between samples. This is a
+   * curve through space, not a path across the ground, so geodesic
+   * interpolation would bend it onto the ellipsoid and draw something that is
+   * not the orbit.
+   *
+   * The result does not close into a ring, and that is correct rather than a
+   * bug: propagate() returns earth-FIXED coordinates, so the planet turns
+   * underneath the orbit and one period traces the familiar ground-track sine
+   * rather than an ellipse.
+   */
+  function orbitPath(e: OrbitElement, now: number, steps = 128): Cartesian3[] {
+    const periodMs = (1440 / e.MEAN_MOTION) * 60_000;
+    const out: Cartesian3[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const pos = propagate(e, now + (periodMs * i) / steps);
+      if (!pos) continue;
+      out.push(Cartesian3.fromDegrees(pos.lon, pos.lat, pos.altM));
+    }
+    return out;
+  }
+
+  function buildOrbitTracks() {
+    orbitTracks.removeAll();
+    if (!orbitBillboards.show || orbitEls.length === 0) return;
+
+    const now = Date.now();
+    for (const e of orbitEls) {
+      const station = e.CONSTELLATION === "space station";
+      const focused = orbitFocus != null && e.NORAD_CAT_ID === orbitFocus;
+      if (!station && !focused) continue;
+
+      // A hidden category must not keep drawing its paths — the key is a filter
+      // as well as a legend, and a track is part of what gets filtered.
+      const asPoint = {
+        props: { constellation: e.CONSTELLATION },
+      } as unknown as Point;
+      if (isFiltered("satellites", asPoint)) continue;
+
+      const positions = orbitPath(e, now);
+      if (positions.length < 2) continue;
+
+      const sym = symbolFor("satellites", asPoint);
+      const c = colorFor("satellites", asPoint, sym.color);
+      orbitTracks.add({
+        positions,
+        width: focused ? 2 : 1.2,
+        material: lineMaterial(c, focused ? 0.85 : 0.4),
+        arcType: ArcType.NONE,
+      });
+    }
+  }
+
+  function focusOrbit(noradId: number | null) {
+    if (orbitFocus === noradId) return;
+    orbitFocus = noradId;
+    buildOrbitTracks();
+  }
 
   function setOrbits(els: OrbitElement[], visible: boolean) {
-    orbitPoints.show = visible;
+    orbitBillboards.show = visible;
+    orbitTracks.show = visible;
 
     // Rebuild only when the element set itself changed — every six hours or so,
     // not every tick.
     if (els !== orbitEls) {
       orbitEls = els;
-      orbitPoints.removeAll();
+      orbitBillboards.removeAll();
       orbitPrims = [];
 
       const now = Date.now();
@@ -1057,21 +1141,25 @@ export function createScene(container: HTMLElement): Scene {
           continue;
         }
         const sym = symbolFor("satellites", asPoint);
-        const c = sym.color;
+        // colorFor, NOT sym.color. The base colour is one amber for the whole
+        // constellation set; this is what makes "colour by constellation"
+        // actually reach the globe rather than only the key beside it.
+        const c = colorFor("satellites", asPoint, sym.color);
 
-        const pp = orbitPoints.add({
+        const pp = orbitBillboards.add({
           position: Cartesian3.fromDegrees(pos.lon, pos.lat, pos.altM),
-          color: Color.fromBytes(c[0], c[1], c[2], 225),
-          pixelSize: Math.max(3, Math.min(8, sym.size * 0.3)),
-          outlineColor: Color.fromBytes(0, 0, 0, 120),
-          outlineWidth: 0.5,
+          image: billboardFor(sym.icon, c),
+          // SCALED DOWN HARD AT RANGE. A 96px satellite drawn at full size,
+          // twelve thousand times, is the wall of icons that made the detail
+          // view unreadable. About 11px at globe distance and 25px up close
+          // keeps the silhouette legible without the layer becoming texture.
+          scaleByDistance: new NearFarScalar(1e6, 0.26, 3.2e7, 0.115),
           distanceDisplayCondition: new DistanceDisplayCondition(
             0,
             rangeFor("satellites", {
               props: { constellation: e.CONSTELLATION },
             } as unknown as Point),
           ),
-          scaleByDistance: new NearFarScalar(1e6, 1.3, 3.2e7, 0.55),
           id: {
             source: "satellites",
             point: {
@@ -1093,6 +1181,11 @@ export function createScene(container: HTMLElement): Scene {
         orbitPrims.push(pp as unknown as { position: Cartesian3; show: boolean });
       }
     }
+
+    // Paths are swept from the same elements, so they are rebuilt whenever the
+    // billboards are — and on a visibility change, which is why this sits
+    // outside the `els !== orbitEls` guard above.
+    buildOrbitTracks();
   }
 
   /**
@@ -1104,7 +1197,7 @@ export function createScene(container: HTMLElement): Scene {
    */
   let lastOrbitTick = 0;
   scene.preRender.addEventListener(() => {
-    if (!orbitPoints.show || orbitEls.length === 0) return;
+    if (!orbitBillboards.show || orbitEls.length === 0) return;
     const now = Date.now();
     if (now - lastOrbitTick < 250) return;
     lastOrbitTick = now;
@@ -1122,6 +1215,7 @@ export function createScene(container: HTMLElement): Scene {
     viewer,
     sync,
     setOrbits,
+    focusOrbit,
     setDetail,
     viewBounds,
     addOverlay,

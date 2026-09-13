@@ -119,14 +119,15 @@ export const SYMBOLS: Record<string, Symbol> = {
   satellites: {
     categoryProp: "constellation",
     defaultOn: true,
-    // DENSE, because there are twelve thousand of them.
+    // NOT dense. These were points, because a satellite icon was ruinous at
+    // 12,000 when the whole collection was REBUILT EVERY TEN SECONDS as
+    // positions advanced. That rebuild is gone — elements change every six
+    // hours and positions are written in place — so the reason is gone with it.
     //
-    // A satellite icon is lovely at 157 objects and ruinous at 12,000: every one
-    // is a billboard, every billboard is a textured quad, and the whole
-    // collection was being rebuilt every ten seconds as positions advanced.
-    // Points carry the same information here — position, altitude, and now
-    // constellation by colour — for a fraction of the memory.
-    dense: true,
+    // What points cost instead was consistency: the detail view has always
+    // drawn icons, so the same object was a dot on the globe and a satellite
+    // when you asked to see the layer properly. See setOrbits in scene.ts —
+    // this layer does not go through the dense/points path at all.
     icon: "satellite",
     size: 26,
     color: [251, 191, 36],

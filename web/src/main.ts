@@ -353,15 +353,7 @@ function layerPanel(source: string): HTMLElement {
     if (want) applyStyle(source, want, false);
   }
 
-  const points =
-    source === "satellites"
-      ? state.orbits.map(
-          (e) =>
-            ({
-              props: { constellation: e.CONSTELLATION },
-            }) as unknown as Point,
-        )
-      : (state.data.get(source) ?? []);
+  const points = stylingPoints(source);
   const props = styleableProps(points);
   const current = getLayerStyle(source)?.prop ?? "";
 
@@ -472,6 +464,32 @@ function layerPanel(source: string): HTMLElement {
   return box;
 }
 
+/**
+ * The points a layer's categories and colours are derived from.
+ *
+ * SATELLITES ARE NOT IN `state.data` AND THIS IS THE ONLY PLACE THAT KNOWS IT.
+ * They ship as orbital elements and are propagated in the browser, so the
+ * layer holds twelve thousand objects and `state.data.get("satellites")` is
+ * empty by design.
+ *
+ * Both callers used to derive this themselves and only one had been taught the
+ * exception. renderLegend built its category list from the elements — so the
+ * key listed all eleven constellations correctly — while applyStyle built the
+ * colour map from `state.data`, got nothing, and produced an EMPTY palette.
+ * Every satellite then fell to colorFor's grey fallback, and so did every
+ * swatch in the key: a layer that looked categorised and was uniformly grey.
+ *
+ * One function, both callers, so the exception cannot be half-applied again.
+ */
+function stylingPoints(source: string): Point[] {
+  if (source === "satellites") {
+    return state.orbits.map(
+      (e) => ({ props: { constellation: e.CONSTELLATION } }) as unknown as Point,
+    );
+  }
+  return state.data.get(source) ?? [];
+}
+
 /** Force a rebuild of one layer after its styling or filtering changed. */
 function bumpStyle(source: string) {
   state.styleRev.set(source, (state.styleRev.get(source) ?? 0) + 1);
@@ -489,7 +507,7 @@ function applyStyle(source: string, prop: string, rebuild = true) {
   if (!prop) {
     setLayerStyle(source, null);
   } else {
-    const cats = categoriesOf(state.data.get(source) ?? [], prop);
+    const cats = categoriesOf(stylingPoints(source), prop);
     const colors = new Map<string, [number, number, number]>();
     cats.forEach((c, i) => colors.set(c.value, CATEGORY_PALETTE[i % CATEGORY_PALETTE.length]));
     setLayerStyle(source, { prop, colors });
@@ -601,6 +619,14 @@ let pinned: Picked | null = null;
 
 scene.onSelect((hit, x, y) => {
   pinned = hit;
+
+  // Clicking a satellite draws its orbit, and clicking away clears it. This is
+  // how the path feature is discovered: the space stations show one unprompted,
+  // and the obvious next move — click another satellite — does the same thing.
+  scene.focusOrbit(
+    hit?.source === "satellites" ? Number(hit.point?.props?.norad_id ?? NaN) || null : null,
+  );
+
   if (!hit) {
     tip.classList.remove("pinned");
     tip.style.display = "none";
