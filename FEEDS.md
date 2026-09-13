@@ -8,8 +8,8 @@ Update the checkbox when a feed lands. See [KEYS.md](KEYS.md) for credentials.
 
 ```
 96  distinct sources found
-22  done          ██████████████████████░░░░░░  23%  ~65,000 live points
- 4  genuinely remaining — listed below
+25  done          ███████░░░░░░░░░░░░░░░░░░░░░  26%  ~80,000 live points
+ 1  genuinely remaining — listed below
  2  blocked upstream (one dead endpoint, one needs a key)
 68  out of scope — every one with a reason below
 ```
@@ -18,7 +18,7 @@ Running progress, verified endpoints and schema traps: [memory/DATA.md](memory/D
 
 ---
 
-## ✅ Done — 15
+## ✅ Done — 18
 
 All keyless. Each endpoint was hit live and its real payload inspected *before* the
 parser was written — which caught six type surprises that would otherwise have been
@@ -26,7 +26,10 @@ silent runtime failures.
 
 | Feed id | Source | Interval | Live count | Notes |
 |---|---|---|---|---|
+| `dams` | Wikidata (SPARQL) | weekly | 6,701 | height read **with its unit** — 156 record feet; one row per *statement*, so deduped |
+| `datacenters` | PeeringDB | 24 h | 5,256 | of 5,861 — `latitude` is nullable, ~600 were never geocoded |
 | `power_plants` | WRI Global Power Plant DB | 24 h | 3,245 | 12 MB CSV; filtered ≥500 MW **+ all nuclear** from 34,936 |
+| `aurora` | NOAA SWPC OVATION | 5 min | 2,831 | 65,160-cell grid cut at ≥10%; longitude is **0–359 and comes first** |
 | `submarine_cables` | TeleGeography | 24 h | 1,925 + 728 routes | 14,205 route vertices; 306 cables pre-split at the antimeridian |
 | `gvp_volcanoes` | Smithsonian GVP (WFS) | 24 h | 1,214 | catalogue, not a live feed; `Last_Eruption_Year` is negative for BC |
 | `airports` | OurAirports | 24 h | 1,173 | `large_airport` only, from 86,042 |
@@ -35,7 +38,7 @@ silent runtime failures.
 | `emsc_quakes` | EMSC seismicportal | 5 min | 500 | depth is **already negative** in `coordinates[2]`, unlike USGS |
 | `nasa_eonet` | NASA EONET v3 | 30 min | 200 | mixes Point and Polygon geometries |
 | `usgs_quakes` | USGS all-day GeoJSON | 5 min | 196 | |
-| `satellites` | CelesTrak `GROUP=visual` | 10 s | 157 | TLE cached 6 h, propagated locally |
+| `satellites` | CelesTrak, **11 groups** | 10 s | ~12,000 | ships orbital *elements*, not positions — propagated in the browser; every object carries a constellation |
 | `adsb_military` | adsb.lol `/v2/mil` | 15 s | 153 | `alt_baro` is int **or** `"ground"` |
 | `gdacs_disasters` | GDACS event list | 15 min | 100 | needs a 90 s timeout — measured 38 s |
 | `rocket_launches` | Launch Library 2 | 1 h | 50 | **not** `mode=list` — no coords there |
@@ -48,7 +51,7 @@ the right continents.
 
 ---
 
-## 🔜 Genuinely remaining — 4
+## 🔜 Genuinely remaining — 1
 
 Everything here was in the original registry and is still unbuilt. Endpoints were
 verified 2026-09-05; status, size and field names are in
@@ -57,11 +60,6 @@ verified 2026-09-05; status, size and field names are in
 - [ ] **GBFS bikeshare** — *verified: systems.csv 200, 219 KB.* Two-stage crawl: read the
   index, then fetch each city's `station_information` + `station_status`. The only
   multi-endpoint feed in the registry. Thousands of points, visually dense.
-- [ ] **NOAA SWPC space weather** — *verified 200, 4.5 KB.* **Does not fit `Point`.** Kp is a
-  single global scalar with no location, so it needs either a `Scalar` concept or
-  rendering as HUD chrome rather than a map layer. Decide the model before writing it.
-- [ ] **Datacenters** — 2,000–4,351 depending on source. Needs a source of record picking.
-- [ ] **Dams** — 704. GOODD/GRanD are the candidates.
 
 ### Blocked upstream, not by us — 2
 
@@ -76,6 +74,25 @@ Submarine cables (routes *and* landing points), power plants, airports, OpenSky 
 aircraft, NASA FIRMS, AIS vessels, Global Fishing Watch gaps and encounters, UCDP armed
 conflict, TomTom traffic, GVP volcanoes, USGS volcano alerts, NIFC wildfires, EMSC
 earthquakes, and the deforestation raster overlay.
+
+Three that this list had recorded as blocked, and what actually unblocked each:
+
+- **NOAA SWPC** was filed as *"does not fit `Point`"* because Kp is one global number.
+  That is true of Kp and it is why the entry sat unbuilt — but SWPC publishes the same
+  storm as a map. **OVATION** is a 65,160-cell grid of aurora probability, which is the
+  geospatial expression of what Kp summarises. The scalar was never the interesting
+  product; it was only the one everybody quotes.
+- **Datacenters** needed *"a source of record picking"*, and the 2,000-to-4,351 spread
+  was the tell: those directories disagree because nobody has to keep them true.
+  **PeeringDB** is maintained by network engineers to arrange peering, so a wrong record
+  costs them an interconnection. It also carries `net_count`, which turns a building
+  into a measure of how much of the internet terminates there — Jakarta's APJII-Cyber
+  at 724 networks — and that pairs directly with the cable landing points.
+- **Dams** were expected from GOODD or GRanD, and neither is reachable: GRanD sits
+  behind SEDAC registration, GOODD's figshare record 404s, and a global Overpass
+  `waterway=dam` query returns **504** from both the main endpoint and the kumi mirror.
+  **Wikidata** answers globally in one request and is CC0 — no attribution obligation,
+  which matters for a public repo.
 
 Three needed concepts the original registry did not anticipate, all now in place:
 `Route` for line geometry (cables), `Overlay` for raster tiles (deforestation), and
@@ -97,7 +114,7 @@ Not "later maybe" — each has a specific reason.
 | **Shodan** | Paid per query. |
 | **Sentinel-1 SAR / OPERA / EGMS** | Needs NASA Earthdata auth and heavy processing. Belongs to the archive phase. |
 | **Sentinel-2 imagery** | Belongs to the archive phase — reading COGs client-side, not polling. |
-| **RIPEstat · abuse.ch · CISA KEV · NVD · OpenSanctions · Wikidata** | Cyber/entity domain. Not geospatial-first; adds surface without adding to the globe. |
+| **RIPEstat · abuse.ch · CISA KEV · NVD · OpenSanctions · Wikidata** | Cyber/entity domain. Not geospatial-first; adds surface without adding to the globe. *Wikidata's **geospatial** slice is the exception and now backs the `dams` layer — the entity/cyber use of it is still out of scope.* |
 | **Yahoo Finance · CoinGecko · Polymarket · FRED · SEC EDGAR** | Markets domain. `world-intel-mcp` covers it well; not what differentiates us. |
 | **ACLED · UCDP · UNHCR · WHO/ProMED** | Valuable, but slow-moving (weekly to annual). Better as archive layers than live feeds. |
 | **News RSS · GDELT · Google News** | 119 feeds is a content-aggregation product of its own. Decide if we are in that business first. |
@@ -138,7 +155,7 @@ Polling faster wastes their capacity and gets you blocked.
 Every one of the 96 sources is in exactly one of the states below. Where a source
 is not built, the reason is specific and checkable rather than "later".
 
-### Verified endpoints, ready to code — 5
+### Verified endpoints, ready to code — 4
 
 Hit with a real request; status, size and field names recorded in
 [memory/DATA.md](memory/DATA.md). Go straight to code.
@@ -146,7 +163,6 @@ Hit with a real request; status, size and field names recorded in
 | Source | Blocker |
 |---|---|
 | GBFS bikeshare | Two-stage crawl over hundreds of city endpoints; needs a concurrency budget |
-| NOAA SWPC Kp index | A global scalar with no location; needs a non-map model |
 | GVP weekly activity (RSS) | Would need name→`vnum` matching, the exact fragile join `usgs_volcano_alerts` was built to avoid |
 | OurAirports medium tier (4,108) | Wants bbox loading, not a bigger global blob |
 | WRI plants under 500 MW (~31,700) | Same |
