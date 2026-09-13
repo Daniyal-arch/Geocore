@@ -2,6 +2,7 @@ package feed
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -25,8 +26,32 @@ import (
 // landing points, and the traffic then goes to these buildings.
 //
 // Free, no authentication for reads. Verified: 5,861 facilities, 5,256 with
-// coordinates, 21 s for the whole file.
+// coordinates.
+//
+// THE WHOLE FILE IN ONE REQUEST IS REFUSED, and this is not a transient blip.
+// Asking for /api/fac with no limit returns HTTP 429 to an unauthenticated
+// client, reproducibly, for as long as an hour after the last one — while the
+// same request with limit=1000 returns 200 and a full page in the same second.
+// PeeringDB throttles the unbounded bulk read specifically, which is a fair
+// thing to do to a client that wants their entire database.
+//
+// So it is paged. See fetchPages.
 const peeringDBURL = "https://www.peeringdb.com/api/fac?depth=0"
+
+const (
+	// 1,000 is measured, not guessed: it answers 200 where unbounded answers
+	// 429, and at roughly 1 KB per facility that is a ~960 KB page.
+	dcPageSize = 1000
+
+	// Between pages. Four back-to-back requests produced two responses that
+	// were TRUNCATED MID-RECORD and still returned 200; spacing them out did
+	// not. A second per page costs five seconds once a day.
+	dcPageDelay = 1 * time.Second
+
+	// A stop, in case the API ever stops honouring skip. The dataset is 5,861
+	// facilities, so this is fifty pages of headroom and still terminates.
+	dcMaxPages = 50
+)
 
 type Datacenters struct {
 	client *http.Client
@@ -76,7 +101,7 @@ type peeringDBResponse struct {
 func (d *Datacenters) Fetch(ctx context.Context) ([]Point, error) {
 	var out peeringDBResponse
 	if err := cachedJSON("datacenters", dcCacheFile, dcCacheTTL, func() ([]byte, error) {
-		return getBody(ctx, d.client, peeringDBURL)
+		return d.fetchPages(ctx)
 	}, &out); err != nil {
 		return nil, fmt.Errorf("datacenters: %w", err)
 	}
@@ -137,4 +162,60 @@ func (d *Datacenters) Fetch(ctx context.Context) ([]Point, error) {
 		return nil, fmt.Errorf("datacenters: no geocoded facilities in %d records", len(out.Data))
 	}
 	return points, nil
+}
+
+// fetchPages walks the facility list and returns it as one document.
+//
+// The pages are stitched back together as RAW JSON rather than re-marshalled
+// through peeringDBResponse. Re-marshalling would quietly reduce the cached
+// copy to the fields this file happens to model today, so adding a field later
+// would read as an empty value until the cache expired — a bug that would look
+// like PeeringDB dropping data.
+func (d *Datacenters) fetchPages(ctx context.Context) ([]byte, error) {
+	var all []json.RawMessage
+
+	for page, skip := 0, 0; page < dcMaxPages; page++ {
+		if page > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(dcPageDelay):
+			}
+		}
+
+		url := fmt.Sprintf("%s&limit=%d&skip=%d", peeringDBURL, dcPageSize, skip)
+		b, err := getBody(ctx, d.client, url)
+		if err != nil {
+			return nil, fmt.Errorf("page at %d: %w", skip, err)
+		}
+
+		// A TRUNCATED PAGE LANDS HERE, not in getBody: PeeringDB stops
+		// mid-record and still calls it 200, so the read succeeds and only the
+		// decode can tell. Reporting the offset and the byte count is what
+		// separates "they cut us off" from "the schema changed".
+		var one struct {
+			Data []json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(b, &one); err != nil {
+			return nil, fmt.Errorf("page at %d: decode %d bytes: %w", skip, len(b), err)
+		}
+
+		all = append(all, one.Data...)
+
+		// SHORT PAGE MEANS LAST PAGE. Advancing by what actually arrived rather
+		// than by dcPageSize is the guard against the classic pagination bug —
+		// an offset that is set but never advances, so the same page is read
+		// forever and the layer reports a round number of records.
+		if len(one.Data) < dcPageSize {
+			break
+		}
+		skip += len(one.Data)
+	}
+
+	if len(all) == 0 {
+		return nil, fmt.Errorf("no facilities returned")
+	}
+	return json.Marshal(struct {
+		Data []json.RawMessage `json:"data"`
+	}{all})
 }
