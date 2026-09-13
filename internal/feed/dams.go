@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -73,6 +74,20 @@ func (d *Dams) Interval() time.Duration { return 7 * 24 * time.Hour }
 // truncated JSON, not as an error.
 func (d *Dams) Timeout() time.Duration { return 300 * time.Second }
 
+// The SPARQL result, cached across restarts.
+//
+// This query costs Wikidata roughly forty seconds of real query time, and WDQS
+// throttles a client that asks repeatedly — it stops mid-response, which arrives
+// as HTTP 200 with truncated JSON rather than as a refusal. Three restarts in
+// half an hour was enough to trigger it.
+//
+// Dams do not move and are not built often. One success carries the layer for a
+// week, which is also the poll interval; the TTL sits just under it.
+const (
+	damCacheFile = "wikidata-dams.json"
+	damCacheTTL  = 6 * 24 * time.Hour
+)
+
 type sparqlResponse struct {
 	Results struct {
 		Bindings []map[string]struct {
@@ -109,35 +124,21 @@ func toMetres(v float64, unit string) (float64, bool) {
 }
 
 func (d *Dams) Fetch(ctx context.Context) ([]Point, error) {
-	q := url.Values{}
-	q.Set("query", damQuery)
-	q.Set("format", "json")
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		wikidataSPARQL+"?"+q.Encode(), nil)
+	body, err := cachedBody("dams", damCacheFile, damCacheTTL, func() ([]byte, error) {
+		return d.query(ctx)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("dams: build request: %w", err)
-	}
-	// Wikidata requires a descriptive User-Agent and throttles generic ones.
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", "application/sparql-results+json")
-
-	resp, err := d.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("dams: request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("dams: status %d", resp.StatusCode)
+		return nil, fmt.Errorf("dams: %w", err)
 	}
 
 	// A SPARQL query that exceeds the server's time budget returns HTTP 200 with
 	// TRUNCATED JSON — the connection simply stops mid-array. A decode error here
-	// usually means the query got slower, not that the schema changed.
+	// usually means the query got slower or we are being throttled, not that the
+	// schema changed, so the byte count is worth reporting.
 	var out sparqlResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, fmt.Errorf("dams: decode (query may have timed out server-side): %w", err)
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("dams: decode %d bytes (query may have timed out server-side): %w",
+			len(body), err)
 	}
 
 	now := time.Now().UTC()
@@ -224,4 +225,31 @@ func (d *Dams) Fetch(ctx context.Context) ([]Point, error) {
 		return nil, fmt.Errorf("dams: no usable rows in %d bindings", len(out.Results.Bindings))
 	}
 	return points, nil
+}
+
+// query runs the SPARQL request and returns the raw result.
+func (d *Dams) query(ctx context.Context) ([]byte, error) {
+	q := url.Values{}
+	q.Set("query", damQuery)
+	q.Set("format", "json")
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		wikidataSPARQL+"?"+q.Encode(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	// Wikidata requires a descriptive User-Agent and throttles generic ones.
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", "application/sparql-results+json")
+
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	return io.ReadAll(resp.Body)
 }

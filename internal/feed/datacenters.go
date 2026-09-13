@@ -44,6 +44,19 @@ func (d *Datacenters) Interval() time.Duration { return 24 * time.Hour }
 
 func (d *Datacenters) Timeout() time.Duration { return 180 * time.Second }
 
+// The whole facility list, cached across restarts.
+//
+// PeeringDB answers a client that pulls this file repeatedly with 429, and it is
+// right to. The list changes when somebody opens a datacenter, so the copy on
+// disk is as true as the copy on the wire for hours at a time.
+//
+// The TTL sits just under the 24-hour poll interval: a scheduled poll always
+// refreshes, a restart five minutes later never does.
+const (
+	dcCacheFile = "peeringdb-fac.json"
+	dcCacheTTL  = 20 * time.Hour
+)
+
 type peeringDBResponse struct {
 	Data []struct {
 		ID      int    `json:"id"`
@@ -62,25 +75,16 @@ type peeringDBResponse struct {
 }
 
 func (d *Datacenters) Fetch(ctx context.Context) ([]Point, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, peeringDBURL, nil)
+	body, err := cachedBody("datacenters", dcCacheFile, dcCacheTTL, func() ([]byte, error) {
+		return getBody(ctx, d.client, peeringDBURL)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("datacenters: build request: %w", err)
-	}
-	req.Header.Set("User-Agent", userAgent)
-
-	resp, err := d.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("datacenters: request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("datacenters: status %d", resp.StatusCode)
+		return nil, fmt.Errorf("datacenters: %w", err)
 	}
 
 	var out peeringDBResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, fmt.Errorf("datacenters: decode: %w", err)
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("datacenters: decode %d bytes: %w", len(body), err)
 	}
 
 	now := time.Now().UTC()
