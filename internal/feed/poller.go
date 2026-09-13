@@ -244,7 +244,13 @@ func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) (bo
 	var points []Point
 	var err error
 
+	// The REAL number, not the ceiling. A throttle breaks out after one, and a
+	// log line claiming three sends the next reader looking for two failures
+	// that never happened.
+	tries := 0
+
 	for attempt := 1; attempt <= fetchAttempts; attempt++ {
+		tries = attempt
 		if attempt > 1 {
 			// Back off between tries, but never sleep through a shutdown.
 			select {
@@ -284,7 +290,7 @@ func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) (bo
 
 	if err != nil {
 		// One feed failing must never take down the others. Record and carry on.
-		log.Warn("fetch failed", "err", err, "took", elapsed, "attempts", fetchAttempts)
+		log.Warn("fetch failed", "err", err, "took", elapsed, "attempts", tries)
 		p.store.SetErr(src.Name(), err)
 
 		var t *Throttled
