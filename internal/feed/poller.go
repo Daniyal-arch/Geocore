@@ -3,6 +3,7 @@ package feed
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -119,14 +120,26 @@ func (p *Poller) runOne(ctx context.Context, src Source, index int) {
 		// Poll before waiting, so the first one happens immediately rather than an
 		// interval after boot — otherwise the map is empty for the first five
 		// minutes, and for a full day on the 24-hour feeds.
-		if p.pollOnce(ctx, src, log) {
+		ok, askedFor := p.pollOnce(ctx, src, log)
+		if ok {
 			failures = 0
 		} else {
 			failures++
 		}
 
 		wait := src.Interval()
-		if failures > 0 {
+		switch {
+		case askedFor > 0:
+			// THE UPSTREAM SAID WHEN TO COME BACK. Obey it, and do not let the
+			// backoff talk us into knocking sooner: every early attempt fails
+			// for a reason we already knew and counts against the very quota we
+			// are waiting on. Padded a little because their clock is not ours.
+			wait = askedFor + throttlePad
+			// Not a blind failure any more — it is a scheduled appointment — so
+			// the backoff ladder resets rather than compounding on top of it.
+			failures = 0
+			log.Warn("throttled, waiting as instructed", "wait", wait.Round(time.Second))
+		case failures > 0:
 			wait = retryDelay(src.Interval(), failures)
 			log.Debug("retrying early", "failures", failures, "wait", wait)
 		}
@@ -203,12 +216,18 @@ const (
 	retryFloor   = 1 * time.Minute
 	retryCeiling = 15 * time.Minute
 	retryGiveUp  = 6
+
+	// Added to a Retry-After before returning. Their clock is not ours, and
+	// arriving one second early wastes the whole wait.
+	throttlePad = 10 * time.Second
 )
 
-// pollOnce does one fetch and records the outcome, reporting whether the
-// source's points were refreshed. runOne uses that to decide how long to wait
-// before asking again.
-func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) bool {
+// pollOnce does one fetch and records the outcome.
+//
+// It reports whether the source's points were refreshed, and — when the
+// upstream answered 429 with a Retry-After — how long it asked us to wait.
+// runOne uses the pair to decide when to ask again.
+func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) (bool, time.Duration) {
 	// Give each fetch its own deadline. Without this, one slow upstream stalls
 	// that feed's loop indefinitely — the ticker keeps firing but the goroutine
 	// is stuck inside Fetch.
@@ -230,7 +249,7 @@ func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) boo
 			// Back off between tries, but never sleep through a shutdown.
 			select {
 			case <-ctx.Done():
-				return false
+				return false, 0
 			case <-time.After(time.Duration(attempt-1) * retryBackoff):
 			}
 		}
@@ -248,7 +267,15 @@ func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) boo
 		}
 		// Shutting down is not an upstream failure; leave quietly.
 		if ctx.Err() != nil {
-			return false
+			return false, 0
+		}
+		// A THROTTLE IS NOT A BLIP. The other two attempts are three and six
+		// seconds away and the upstream has just said it will not answer for
+		// the next hour; spending them is pure waste, and worse than waste if
+		// the quota counts rejected requests.
+		var t *Throttled
+		if errors.As(err, &t) {
+			break
 		}
 		log.Debug("fetch attempt failed", "attempt", attempt, "err", err)
 	}
@@ -259,7 +286,12 @@ func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) boo
 		// One feed failing must never take down the others. Record and carry on.
 		log.Warn("fetch failed", "err", err, "took", elapsed, "attempts", fetchAttempts)
 		p.store.SetErr(src.Name(), err)
-		return false
+
+		var t *Throttled
+		if errors.As(err, &t) {
+			return false, t.RetryAfter
+		}
+		return false, 0
 	}
 
 	p.store.Set(src.Name(), points)
@@ -285,10 +317,10 @@ func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) boo
 		} else {
 			p.store.SetRoutes(src.Name(), routes)
 			log.Info("fetched", "points", len(points), "routes", len(routes), "took", elapsed)
-			return true
+			return true, 0
 		}
 	}
 
 	log.Info("fetched", "points", len(points), "took", elapsed)
-	return true
+	return true, 0
 }

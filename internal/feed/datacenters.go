@@ -55,10 +55,26 @@ const (
 
 type Datacenters struct {
 	client *http.Client
+	hdr    map[string]string
 }
 
-func NewDatacenters() *Datacenters {
-	return &Datacenters{client: NewClient(120 * time.Second)}
+// NewDatacenters builds the feed. The key is OPTIONAL and the feed works
+// without it — unlike the other keyed sources in this repo, which return nil
+// and remove their layer entirely.
+//
+// PeeringDB's own throttle message is where this came from: "Authenticate for
+// less restrictions". Anonymous reads are quota'd tightly enough that a few
+// full passes in an hour exhaust them; a free key lifts that. Losing the layer
+// for want of a key nobody has yet would be the wrong trade, so it degrades to
+// anonymous instead.
+func NewDatacenters(apiKey string) *Datacenters {
+	d := &Datacenters{client: NewClient(120 * time.Second)}
+	if apiKey != "" {
+		// Their scheme, from docs.peeringdb.com/howto/api_keys — "Api-Key", not
+		// "Bearer".
+		d.hdr = map[string]string{"Authorization": "Api-Key " + apiKey}
+	}
+	return d
 }
 
 func (d *Datacenters) Name() string { return "datacenters" }
@@ -184,7 +200,7 @@ func (d *Datacenters) fetchPages(ctx context.Context) ([]byte, error) {
 		}
 
 		url := fmt.Sprintf("%s&limit=%d&skip=%d", peeringDBURL, dcPageSize, skip)
-		b, err := getBody(ctx, d.client, url)
+		b, err := getBody(ctx, d.client, url, d.hdr)
 		if err != nil {
 			return nil, fmt.Errorf("page at %d: %w", skip, err)
 		}

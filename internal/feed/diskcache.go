@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -127,18 +129,69 @@ func cachedJSON(source, name string, ttl time.Duration,
 	return err
 }
 
-// getBody performs a plain GET and reads the whole response.
+// Throttled is returned when an upstream answered 429 AND said when to come
+// back. It exists so the poller can obey that instead of guessing.
+//
+// WHY GUESSING IS NOT GOOD ENOUGH
+// The generic backoff retries at 1, 2, 4, 8 and 15 minutes. PeeringDB's 429
+// carries `Retry-After: 3400` and a body reading "Expected available in 56
+// minutes" — so every one of those attempts lands inside a window the server
+// has already told us about, fails for a reason we knew in advance, and counts
+// against the very quota we are waiting on. An upstream that says when to
+// return is doing us a favour; ignoring it is the rude reading of a 429.
+type Throttled struct {
+	RetryAfter time.Duration
+	Status     int
+	Body       string
+}
+
+func (t *Throttled) Error() string {
+	if t.Body != "" {
+		return fmt.Sprintf("status %d, retry after %s: %s",
+			t.Status, t.RetryAfter.Round(time.Second), t.Body)
+	}
+	return fmt.Sprintf("status %d, retry after %s", t.Status, t.RetryAfter.Round(time.Second))
+}
+
+// retryAfter reads the header in both forms the spec allows: delta-seconds, or
+// an HTTP-date. Returns false when absent or unparseable, which leaves the
+// caller on the ordinary backoff.
+func retryAfter(h http.Header) (time.Duration, bool) {
+	v := strings.TrimSpace(h.Get("Retry-After"))
+	if v == "" {
+		return 0, false
+	}
+	if secs, err := strconv.Atoi(v); err == nil && secs >= 0 {
+		return time.Duration(secs) * time.Second, true
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d, true
+		}
+		return 0, true // the moment has already passed
+	}
+	return 0, false
+}
+
+// getBody performs a GET and reads the whole response.
 //
 // Reading into memory rather than streaming into a decoder is what makes the
 // cache possible — the bytes have to exist before they can be written — and it
 // also improves the error on a truncated response: a streaming decode reports
 // "unexpected EOF" with no indication of how much arrived.
-func getBody(ctx context.Context, client *http.Client, url string) ([]byte, error) {
+//
+// hdr adds request headers; nil is fine.
+func getBody(ctx context.Context, client *http.Client, url string,
+	hdr map[string]string) ([]byte, error) {
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("User-Agent", userAgent)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -146,6 +199,17 @@ func getBody(ctx context.Context, client *http.Client, url string) ([]byte, erro
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusTooManyRequests {
+		// The body is small and usually explains the quota in words. Worth
+		// carrying into the log — "Authenticate for less restrictions" is how
+		// we learned an API key lifts this one.
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		if d, ok := retryAfter(resp.Header); ok {
+			return nil, &Throttled{RetryAfter: d, Status: resp.StatusCode,
+				Body: strings.TrimSpace(string(snippet))}
+		}
+		return nil, fmt.Errorf("status 429: %s", strings.TrimSpace(string(snippet)))
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("status %d", resp.StatusCode)
 	}

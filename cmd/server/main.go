@@ -91,11 +91,13 @@ func main() {
 	reg.Add(feed.NewGFWGaps(os.Getenv("GFW_API_KEY")))            // vessels going dark, 6 h
 	reg.Add(feed.NewGFWEncounters(os.Getenv("GFW_API_KEY")))      // meetings at sea, 6 h
 
-	reg.Add(feed.NewAurora())                             // aurora forecast, 5 min (NOAA SWPC OVATION)
-	reg.Add(feed.NewDatacenters())                        // datacenters, 24 h     (PeeringDB)
-	reg.Add(feed.NewDams())                               // dams, weekly          (Wikidata, CC0)
-	reg.Add(feed.NewConflict())                           // armed conflict, 12 h (UCDP GED)
-	reg.Add(feed.NewTraffic(os.Getenv("TOMTOM_API_KEY"))) // traffic, on demand only
+	reg.Add(feed.NewAurora()) // aurora forecast, 5 min (NOAA SWPC OVATION)
+	// The PeeringDB key is optional — without it the feed runs anonymously on a
+	// tighter quota. See NewDatacenters.
+	reg.Add(feed.NewDatacenters(os.Getenv("PEERINGDB_API_KEY"))) // datacenters, 24 h (PeeringDB)
+	reg.Add(feed.NewDams())                                      // dams, weekly          (Wikidata, CC0)
+	reg.Add(feed.NewConflict())                                  // armed conflict, 12 h (UCDP GED)
+	reg.Add(feed.NewTraffic(os.Getenv("TOMTOM_API_KEY")))        // traffic, on demand only
 
 	// The API advertises each feed's cadence so clients can stop re-fetching a
 	// 24-hour catalogue every ten seconds.

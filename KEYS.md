@@ -31,6 +31,12 @@ Updated 2026-09-06.
 > credentials were purged from this repository's history — and it does not expire
 > until 2036.
 
+**Optional — the feed works without it:**
+
+| Key | Powers | Without it |
+|---|---|---|
+| `PEERINGDB_API_KEY` | `datacenters` — 5,256 facilities | Runs anonymously. PeeringDB quotas anonymous bulk reads hard: their own 429 reads *"Request was throttled. Expected available in 56 minutes. Authenticate for less restrictions."* One pass a day fits inside the anonymous quota; several in an hour do not. Free — log in at peeringdb.com, Profile → API Keys. |
+
 **Still needed, in the order they would pay off:**
 
 | Key | Unlocks | Effort once held |
