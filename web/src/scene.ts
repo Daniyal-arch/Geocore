@@ -78,14 +78,20 @@ Ion.defaultAccessToken = "";
 const CLAMPED = HeightReference.CLAMP_TO_GROUND;
 
 /**
- * Altitude exaggeration, capped.
+ * Altitude exaggeration.
  *
- * Unlike deck.gl's globe, Cesium has a true perspective camera, so a satellite
- * at 420 km genuinely reads as being above the surface — exaggeration is no
- * longer needed to see the shell, which is why it now defaults to off. The
- * toggle stays because it makes the LEO/MEO spread easier to read, and the cap
- * stays because an uncapped multiplier once threw 2,400 km orbits out to five
- * Earth radii with ground tethers shooting off the screen.
+ * Cesium has a true perspective camera, so a satellite at 420 km does read as
+ * above the surface at x1 — but only just. At globe range the LEO shell sits a
+ * few pixels off the limb and the whole layer looks painted on. x3 is what
+ * makes it read as a shell, so it is the default for satellites.
+ *
+ * TWO CAPS, BECAUSE THE LAYERS ARE NOT ALIKE.
+ * heightOf() serves aircraft and the detail view with a hard ceiling, because
+ * an uncapped multiplier once threw 2,400 km orbits out to five Earth radii.
+ * That ceiling is WRONG for satellites: at x3 it would put GPS (20,200 km) and
+ * geostationary (35,786 km) on the same 2,400 km shell as Starlink, collapsing
+ * the one thing exaggeration exists to show. orbitHeight() is the
+ * satellite-specific mapping, and it preserves order instead of clamping.
  */
 export const ALT_EXAGGERATION = 3;
 const MAX_VISUAL_ALT = 2_400_000;
@@ -168,6 +174,8 @@ export interface Scene {
    * Space stations always have one; this is for whichever else was clicked.
    */
   focusOrbit(noradId: number | null): void;
+  /** Draw satellites at x3 (spread) or x1 (true altitude). */
+  setOrbitExaggeration(on: boolean): void;
   /** Register a raster overlay. Added hidden; toggle with showOverlay. */
   addOverlay(id: string, url: string, maxZoom: number, credit: string): void;
   showOverlay(id: string, on: boolean): void;
@@ -1051,6 +1059,47 @@ export function createScene(container: HTMLElement): Scene {
   let orbitFocus: number | null = null;
 
   /**
+   * Whether the satellite layer is drawn at x3. Lives HERE rather than being
+   * passed into setOrbits because the tick below repositions every satellite
+   * four times a second and needs the current value each time — the toggle
+   * used to reach sync() and setDetail() and never this path, which is why the
+   * old button visibly did nothing.
+   */
+  let orbitExaggerate = true;
+
+  /**
+   * Visual altitude of a satellite.
+   *
+   * At x1 it is the true altitude. At x3 the low shell is spread by the full
+   * factor, and everything above it is COMPRESSED rather than clamped, so the
+   * three populations keep their order and all stay inside the default view:
+   *
+   *   Starlink   550 km  ->   1,650 km
+   *   ISS        420 km  ->   1,260 km
+   *   GPS     20,200 km  ->  ~11,100 km   (would be 60,600 uncompressed)
+   *   GEO     35,786 km  ->  ~18,100 km   (would be 107,000 — four Earth radii
+   *                                        beyond where the camera sits)
+   *
+   * The knee sits where x3 reaches the old cap, so LEO behaves exactly as it
+   * always did and only the orbits that used to be clamped are treated
+   * differently.
+   */
+  function orbitHeight(altM: number): number {
+    if (!orbitExaggerate) return altM;
+    const a = altM * ALT_EXAGGERATION;
+    if (a <= MAX_VISUAL_ALT) return a;
+    return MAX_VISUAL_ALT + (a - MAX_VISUAL_ALT) * 0.15;
+  }
+
+  function setOrbitExaggeration(on: boolean) {
+    if (orbitExaggerate === on) return;
+    orbitExaggerate = on;
+    // Billboards catch up on the next tick; the paths are swept from the same
+    // mapping and must be redrawn or the satellite floats off its own orbit.
+    buildOrbitTracks();
+  }
+
+  /**
    * One orbit, sampled forward over a full period.
    *
    * Drawn with ArcType.NONE and straight segments between samples. This is a
@@ -1069,7 +1118,7 @@ export function createScene(container: HTMLElement): Scene {
     for (let i = 0; i <= steps; i++) {
       const pos = propagate(e, now + (periodMs * i) / steps);
       if (!pos) continue;
-      out.push(Cartesian3.fromDegrees(pos.lon, pos.lat, pos.altM));
+      out.push(Cartesian3.fromDegrees(pos.lon, pos.lat, orbitHeight(pos.altM)));
     }
     return out;
   }
@@ -1147,7 +1196,7 @@ export function createScene(container: HTMLElement): Scene {
         const c = colorFor("satellites", asPoint, sym.color);
 
         const pp = orbitBillboards.add({
-          position: Cartesian3.fromDegrees(pos.lon, pos.lat, pos.altM),
+          position: Cartesian3.fromDegrees(pos.lon, pos.lat, orbitHeight(pos.altM)),
           image: billboardFor(sym.icon, c),
           // SCALED DOWN HARD AT RANGE. A 96px satellite drawn at full size,
           // twelve thousand times, is the wall of icons that made the detail
@@ -1207,7 +1256,7 @@ export function createScene(container: HTMLElement): Scene {
       if (!prim) continue;
       const pos = propagate(orbitEls[i], now);
       if (!pos) continue;
-      prim.position = Cartesian3.fromDegrees(pos.lon, pos.lat, pos.altM);
+      prim.position = Cartesian3.fromDegrees(pos.lon, pos.lat, orbitHeight(pos.altM));
     }
   });
 
@@ -1216,6 +1265,7 @@ export function createScene(container: HTMLElement): Scene {
     sync,
     setOrbits,
     focusOrbit,
+    setOrbitExaggeration,
     setDetail,
     viewBounds,
     addOverlay,

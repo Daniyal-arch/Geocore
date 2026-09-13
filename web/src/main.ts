@@ -38,8 +38,13 @@ const state = {
   routes: new Map<string, Route[]>(),
   visible: new Set<string>(),
   sources: [] as string[],
-  /** True scale by default — Cesium's perspective camera shows real altitude. */
-  exaggerate: false,
+  /**
+   * x3 by default. Cesium's perspective camera shows true altitude, but at
+   * globe range the LEO shell then sits a few pixels off the limb and the layer
+   * looks painted on. This is a satellite setting and it lives in the satellite
+   * panel; see the altitude row in renderLegend.
+   */
+  exaggerate: true,
   spinning: true,
   /** Per-source updated_at, so unchanged layers are never rebuilt. */
   stamps: new Map<string, string>(),
@@ -114,7 +119,6 @@ const statsEl = document.getElementById("stats")!;
 const statusEl = document.getElementById("status")!;
 const tip = document.getElementById("tooltip")!;
 const spinBtn = document.getElementById("spin") as HTMLButtonElement;
-const altBtn = document.getElementById("alt") as HTMLButtonElement;
 const baseBtn = document.getElementById("base") as HTMLButtonElement;
 
 function stopSpin() {
@@ -134,14 +138,6 @@ spinBtn.onclick = () => {
   scene.setSpinning(state.spinning);
   spinBtn.setAttribute("aria-pressed", String(state.spinning));
   spinBtn.classList.toggle("off", !state.spinning);
-};
-
-altBtn.onclick = () => {
-  state.exaggerate = !state.exaggerate;
-  altBtn.setAttribute("aria-pressed", String(state.exaggerate));
-  altBtn.classList.toggle("off", !state.exaggerate);
-  altBtn.textContent = state.exaggerate ? `altitude x${ALT_EXAGGERATION}` : "altitude x1";
-  render();
 };
 
 /**
@@ -356,6 +352,40 @@ function layerPanel(source: string): HTMLElement {
   const points = stylingPoints(source);
   const props = styleableProps(points);
   const current = getLayerStyle(source)?.prop ?? "";
+
+  // --- altitude, satellites only -------------------------------------------
+  //
+  // This was a button in the top bar, next to spin and the basemap, as if it
+  // were a property of the globe. It is a property of ONE layer — aircraft at
+  // 10 km are invisible at either scale — and a control for one layer belongs
+  // with that layer, where it is found by the person looking at satellites
+  // rather than by everyone.
+  if (source === "satellites") {
+    const arow = document.createElement("div");
+    arow.className = "lrow";
+    const alab = document.createElement("span");
+    alab.textContent = "altitude";
+    arow.appendChild(alab);
+
+    const asel = document.createElement("select");
+    for (const [v, text] of [
+      ["3", `x${ALT_EXAGGERATION} — spread the shells`],
+      ["1", "x1 — true scale"],
+    ]) {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = text;
+      if ((v === "3") === state.exaggerate) o.selected = true;
+      asel.appendChild(o);
+    }
+    asel.onchange = () => {
+      state.exaggerate = asel.value === "3";
+      scene.setOrbitExaggeration(state.exaggerate);
+      render();
+    };
+    arow.appendChild(asel);
+    box.appendChild(arow);
+  }
 
   // --- colour by -----------------------------------------------------------
   const row = document.createElement("div");
