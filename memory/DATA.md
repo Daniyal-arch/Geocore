@@ -97,6 +97,47 @@ feed heals on the next tick; an hourly feed stays empty for an hour. Now retries
 3× with a **fresh context per attempt** (reusing it hands the retry an exhausted
 deadline, so it fails instantly and looks like a real upstream failure).
 
+### Three retries were the wrong answer to a throttle
+The `datacenters` layer served zero points while the data had not changed all
+day. The chain took four fixes and each one exposed the next:
+
+1. A failed poll waited the **full interval** before trying again — 24 h here,
+   a week for dams. The 3× retry above covers a dropped connection, not an
+   outage. Fixed with a backoff that never exceeds the source's own interval.
+2. The failure was **self-inflicted**: a 24 h feed re-downloads everything on
+   every process restart, because the interval lives in memory. In development
+   that is a full pull every few minutes, which is indistinguishable from abuse.
+   Fixed with a disk cache — the same thing `satellites.go` already did for
+   CelesTrak, whose 403 states the contract out loud.
+3. That cache had a hole. **PeeringDB truncates mid-record and returns HTTP
+   200** — measured at 201 KB and 654 KB into two different pages. Written to
+   disk, that body is served for its whole TTL and fails to decode every time,
+   which is strictly worse than no cache. Nothing is cached until it decodes.
+4. The unbounded read is **refused outright**, not rate-limited in passing:
+   `/api/fac?depth=0` → 429 while `&limit=1000` → 200, reproducibly, for the
+   better part of an hour. Without paging the cache never gets its first
+   success, so paging is not an optimisation here — it is the only way the
+   layer is ever populated.
+
+**And then the real lesson, which generalises to every feed:** the 429 body
+said so all along.
+
+```
+Retry-After: 3400
+{"message": "Request was throttled. Expected available in 56 minutes.
+             Authenticate for less restrictions."}
+```
+
+The backoff was knocking at 1, 2, 4, 8 and 15 minutes — every one inside a
+window the server had already named, each failing for a known reason and each
+counting against the quota being waited on. **When an upstream says when to come
+back, obey it; guess only when it does not say.** A 429 without `Retry-After` is
+deliberately left on the generic backoff.
+
+Reading the *body* and not just the status code is what found this, and also
+what revealed a free API key lifts the quota — invisible behind a bare
+`status 429`.
+
 ### The frontend re-fetched everything every 10 s
 Fine at 1,000 points, absurd for a volcano catalogue that changes once a year.
 `/feeds` now advertises `interval_seconds` and the client honours it, so standing
@@ -123,6 +164,23 @@ Each would have been a silent wrong-data bug:
 - `adsb.lol` `alt_baro` is an int *or* the string `"ground"`.
 - NHC `movementDir` is an int; `latitudeNumeric`/`longitudeNumeric` already exist.
 - Launch Library `mode=list` returns `pad` as a bare string.
+- **PeeringDB `latitude`/`longitude` are nullable** — ~600 of 5,861 facilities
+  have never been geocoded. Decoded as plain `float64` they become 0,0 and put
+  six hundred datacenters in the Gulf of Guinea. Pointers, and skip the nils.
+- **Wikidata's short `wdt:P2048` height has no unit, and Wikidata does not
+  normalise.** 156 dams record feet, one centimetres. Oroville reads as 770 m —
+  it is 235 m, or 770 feet — and sorts above every genuine record on Earth. The
+  unit needs the longer `p:/psv:` statement path and `wikibase:quantityUnit`.
+  Sanity check for free: the tallest dam in the world is 305 m.
+- **That statement path returns one row per STATEMENT, not per item.** Hoover
+  Dam arrives three times at 376, 376 and 221.4 m. Dedupe by item URI, and keep
+  the smallest plausible figure — the larger ones measure from a valley floor or
+  foundation rather than the dam.
+- **Wikidata models "unknown value" as a blank node**, so a numeric field can
+  arrive as `http://www.wikidata.org/.well-known/genid/04ae4a61...`. It parses
+  as neither a number nor an empty string.
+- **NOAA OVATION gives longitude FIRST and on 0..359**, not -180..180. Read
+  naively the entire aurora appears over the Pacific.
 
 ## The remaining gate
 
