@@ -109,17 +109,28 @@ func (p *Poller) runOne(ctx context.Context, src Source, index int) {
 	case <-time.After(time.Duration(index) * initialStagger):
 	}
 
-	// Poll immediately after that rather than waiting a full interval — otherwise
-	// the map is empty for the first 5 minutes after boot.
-	p.pollOnce(ctx, src, log)
-
-	// GO CONCEPT: Ticker
-	// Delivers the time on a channel at a fixed interval. Stop() must be deferred
-	// or the underlying timer leaks.
-	ticker := time.NewTicker(src.Interval())
-	defer ticker.Stop()
+	// A TIMER, NOT A TICKER, because the wait after a failure is not the wait
+	// after a success — see retryDelay. It also measures the next poll from the
+	// END of the last one, so a fetch that runs longer than its own interval
+	// cannot queue up behind itself.
+	failures := 0
 
 	for {
+		// Poll before waiting, so the first one happens immediately rather than an
+		// interval after boot — otherwise the map is empty for the first five
+		// minutes, and for a full day on the 24-hour feeds.
+		if p.pollOnce(ctx, src, log) {
+			failures = 0
+		} else {
+			failures++
+		}
+
+		wait := src.Interval()
+		if failures > 0 {
+			wait = retryDelay(src.Interval(), failures)
+			log.Debug("retrying early", "failures", failures, "wait", wait)
+		}
+
 		// GO CONCEPT: select
 		// Waits on several channel operations and proceeds with whichever is
 		// ready first. This is the idiomatic shutdown pattern: race the work
@@ -128,10 +139,43 @@ func (p *Poller) runOne(ctx context.Context, src Source, index int) {
 		case <-ctx.Done():
 			log.Info("poller stopped")
 			return
-		case <-ticker.C:
-			p.pollOnce(ctx, src, log)
+		case <-time.After(wait):
 		}
 	}
+}
+
+// retryDelay says how long to wait after a poll that failed.
+//
+// WHY THE THREE IN-POLL ATTEMPTS ARE NOT ENOUGH
+// Those three tries span about nine seconds, which is the right shape for what
+// they were written against: a dropped connection that succeeds on the next
+// try. They do nothing for the failures that actually keep a layer dark — a
+// rate limit, a short outage, a certificate renewal — because those last
+// minutes, and the next attempt is then a whole interval away.
+//
+// THE COST IS THE INTERVAL, so this is invisible on a fast feed and severe on a
+// slow one. PeeringDB answered 429 to the datacenter feed's first fetch after a
+// restart — self-inflicted, three restarts in nine minutes each pulling the
+// full 5,861-record file — and with a 24-hour interval that single 429 left the
+// layer empty until the following afternoon. Dams poll weekly.
+//
+// So back off from a minute and double, and never exceed the source's own
+// interval: a ten-second feed must not be SLOWED by a hiccup it would have
+// healed from on the next tick anyway.
+func retryDelay(interval time.Duration, failures int) time.Duration {
+	// Past this the source is not blipping, it is down. Fall back to the normal
+	// interval rather than asking a dead endpoint every fifteen minutes forever.
+	if failures > retryGiveUp {
+		return interval
+	}
+	d := retryFloor * time.Duration(1<<(failures-1))
+	if d > retryCeiling {
+		d = retryCeiling
+	}
+	if d > interval {
+		d = interval
+	}
+	return d
 }
 
 // How hard one poll tries before recording a failure.
@@ -153,10 +197,18 @@ const (
 
 	// Gap between each source's first fetch at startup. See runOne.
 	initialStagger = 2 * time.Second
+
+	// Backoff after a failed poll. See retryDelay. Six failures is roughly
+	// forty-five minutes of trying before a source is left to its own interval.
+	retryFloor   = 1 * time.Minute
+	retryCeiling = 15 * time.Minute
+	retryGiveUp  = 6
 )
 
-// pollOnce does one fetch and records the outcome.
-func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) {
+// pollOnce does one fetch and records the outcome, reporting whether the
+// source's points were refreshed. runOne uses that to decide how long to wait
+// before asking again.
+func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) bool {
 	// Give each fetch its own deadline. Without this, one slow upstream stalls
 	// that feed's loop indefinitely — the ticker keeps firing but the goroutine
 	// is stuck inside Fetch.
@@ -178,7 +230,7 @@ func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) {
 			// Back off between tries, but never sleep through a shutdown.
 			select {
 			case <-ctx.Done():
-				return
+				return false
 			case <-time.After(time.Duration(attempt-1) * retryBackoff):
 			}
 		}
@@ -196,7 +248,7 @@ func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) {
 		}
 		// Shutting down is not an upstream failure; leave quietly.
 		if ctx.Err() != nil {
-			return
+			return false
 		}
 		log.Debug("fetch attempt failed", "attempt", attempt, "err", err)
 	}
@@ -207,7 +259,7 @@ func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) {
 		// One feed failing must never take down the others. Record and carry on.
 		log.Warn("fetch failed", "err", err, "took", elapsed, "attempts", fetchAttempts)
 		p.store.SetErr(src.Name(), err)
-		return
+		return false
 	}
 
 	p.store.Set(src.Name(), points)
@@ -233,9 +285,10 @@ func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) {
 		} else {
 			p.store.SetRoutes(src.Name(), routes)
 			log.Info("fetched", "points", len(points), "routes", len(routes), "took", elapsed)
-			return
+			return true
 		}
 	}
 
 	log.Info("fetched", "points", len(points), "took", elapsed)
+	return true
 }
