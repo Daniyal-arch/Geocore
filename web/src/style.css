@@ -294,6 +294,16 @@ html, body {
   font-size: 11px; padding: 1.5px 0;
 }
 .trow span { color: var(--muted); text-transform: capitalize; }
+
+/* A time series in the tooltip: one bar per period, scaled to the series' own maximum. */
+.series { margin: 6px 0 4px; }
+.stitle { font-family: var(--mono); font-size: 9.5px; color: var(--muted); letter-spacing: .05em; margin-bottom: 2px; }
+.srow { display: grid; grid-template-columns: 34px 1fr 52px; align-items: center; gap: 6px; height: 13px; }
+.srow span { font-family: var(--mono); font-size: 10px; color: var(--muted); }
+.srow i { display: block; height: 7px; border-radius: 2px; background: rgba(34,211,238,.45); }
+.srow b { font-family: var(--mono); font-size: 10px; font-weight: 500; text-align: right; }
+.srow.on span, .srow.on b { color: var(--fg); }
+.srow.on i { background: var(--accent); }
 .trow b { font-family: var(--mono); font-weight: 500; font-size: 10.5px; }
 
 @media (max-width: 640px) {

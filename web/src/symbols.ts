@@ -172,6 +172,22 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [96, 165, 250],
     label: "Dams",
   },
+  emissions: {
+    categoryProp: "sector",
+    icon: "factory",
+    size: 22,
+    // Smoke grey, warmed. This is not a fire; it is a chimney.
+    color: [203, 166, 132],
+    label: "Emissions",
+  },
+  eu_weather_alerts: {
+    categoryProp: "level",
+    defaultOn: true,
+    icon: "cloud-lightning",
+    size: 26,
+    color: [250, 204, 21],
+    label: "EU weather alerts",
+  },
   ucdp_conflict: {
     categoryProp: "violence",
     defaultOn: true,
@@ -319,6 +335,17 @@ const EONET_MAP: Array<[RegExp, string, [number, number, number]]> = [
  * label — see the volcano-alert join for why name matching is a trap.
  */
 const SUBTYPES: Record<string, { prop: string; map: Record<string, Partial<Symbol>> }> = {
+  eu_weather_alerts: {
+    // Meteoalarm's own colours. They are the one thing every European
+    // forecast viewer already knows how to read, so they are the default
+    // rather than a palette slot.
+    prop: "level",
+    map: {
+      yellow: { color: [250, 204, 21], label: "Yellow warning" },
+      orange: { color: [249, 115, 22], size: 30, label: "Orange warning" },
+      red: { color: [239, 68, 68], size: 36, label: "Red warning" },
+    },
+  },
   satellites: {
     prop: "constellation",
     map: {
@@ -387,6 +414,15 @@ export function symbolFor(source: string, p?: Point): Symbol {
 
 /** Size scaled by magnitude/intensity where the feed carries one. */
 export function sizeFor(source: string, p: Point, base: number): number {
+  if (source === "emissions") {
+    // Log scale across 1 Mt to 300 Mt, in the chosen period. A facility with
+    // no figure for that period draws small rather than borrowing another
+    // year's.
+    const t = valueAt(source, p, Number(p.props?.co2e_t ?? 0));
+    if (t == null || t <= 0) return Math.max(10, base * 0.5);
+    const mt = t / 1e6;
+    return Math.max(12, Math.min(40, base * (0.7 + Math.log10(Math.max(1, mt)) * 0.55)));
+  }
   if (source === "aurora") {
     // Probability drives the dot size, so the oval reads as a gradient rather
     // than a wall of identical marks.
@@ -460,6 +496,66 @@ export interface LayerStyle {
    * of silently missing.
    */
   hidden?: Set<string>;
+}
+
+/* ------------------------------------------------------------ time series */
+
+/**
+ * THE TIME-SERIES CONTRACT, for any source that has one.
+ *
+ * A point that carries `props.series` — an object of period -> number, such as
+ * { "2021": 3.2e7, ..., "2025": 2.6e7 } — is a series, and `props.series_unit`
+ * says what the numbers are. Nothing else is required. A layer whose points
+ * carry a series gets, for free: a period selector in its panel, sizing that
+ * follows the chosen period, and the whole series drawn in the tooltip.
+ *
+ * The period is per SOURCE, not global. "Show me 2022" means 2022 emissions;
+ * it says nothing about which year of anything else you want.
+ */
+const activePeriods = new Map<string, string>();
+
+export function setLayerPeriod(source: string, period: string | null) {
+  if (period) activePeriods.set(source, period);
+  else activePeriods.delete(source);
+}
+
+export function getLayerPeriod(source: string): string | undefined {
+  return activePeriods.get(source);
+}
+
+/** The point's series, if it carries one. */
+export function seriesOf(p: Point): Record<string, number> | null {
+  const s = p.props?.series;
+  if (!s || typeof s !== "object" || Array.isArray(s)) return null;
+  return s as Record<string, number>;
+}
+
+/** Every period present across a layer, oldest first. */
+export function periodsOf(points: Point[]): string[] {
+  const set = new Set<string>();
+  const sample = points.length > 3000 ? points.slice(0, 3000) : points;
+  for (const p of sample) {
+    const s = seriesOf(p);
+    if (s) for (const k of Object.keys(s)) set.add(k);
+  }
+  return [...set].sort();
+}
+
+/**
+ * The value a point should be sized by: the chosen period's, if the viewer
+ * picked one and this point has it; otherwise the point's own current figure.
+ *
+ * A point with no value for the chosen period returns undefined rather than
+ * falling back to its latest — a 2022 view must not draw a 2025 number and
+ * call it 2022.
+ */
+export function valueAt(source: string, p: Point, current: number): number | undefined {
+  const period = activePeriods.get(source);
+  if (!period) return current;
+  const s = seriesOf(p);
+  if (!s) return current;
+  const v = s[period];
+  return typeof v === "number" ? v : undefined;
 }
 
 /** True when this point's category has been switched off by the viewer. */
@@ -708,6 +804,27 @@ export function rangeFor(source: string, p: Point): number {
        */
       if (c === "Starlink") return RANGE.CONTINENTAL;
       return RANGE.ALWAYS;
+    }
+
+    case "emissions": {
+      /**
+       * Tonnes in the chosen period. Ten megatonnes is a large coal plant or
+       * a mid-sized oil field; a hundred is a national-scale basin. The tail
+       * of a sector's top 300 is real but only legible up close.
+       */
+      const t = valueAt(source, p, Number(p.props?.co2e_t ?? 0)) ?? 0;
+      if (t >= 30e6) return RANGE.ALWAYS;
+      if (t >= 5e6) return RANGE.CONTINENTAL;
+      if (t >= 1e6) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "eu_weather_alerts": {
+      // Red is the thing to know about from anywhere; yellow is local advice.
+      const n = Number(p.props?.level_num ?? 2);
+      if (n >= 4) return RANGE.ALWAYS;
+      if (n === 3) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
     }
 
     case "aurora": {

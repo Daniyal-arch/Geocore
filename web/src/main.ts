@@ -25,6 +25,10 @@ import {
   styleableProps,
   categoriesOf,
   CATEGORY_PALETTE,
+  setLayerPeriod,
+  getLayerPeriod,
+  seriesOf,
+  periodsOf,
 } from "./symbols";
 import { billboardFor, blankIcons, hasIcon, ICON_NAMES } from "./billboards";
 import { createScene, type Picked } from "./scene";
@@ -390,6 +394,43 @@ function layerPanel(source: string): HTMLElement {
     box.appendChild(arow);
   }
 
+  // --- period, for layers that carry a time series -------------------------
+  //
+  // Discovered from the data, like the categories: any layer whose points
+  // carry `series` gets this row, and nothing else has to know. The chosen
+  // period drives sizing and the range tiering, so picking 2022 on the
+  // emissions layer redraws the globe as 2022, not as 2025 with a label.
+  const periods = periodsOf(points);
+  if (periods.length) {
+    const prow = document.createElement("div");
+    prow.className = "lrow";
+    const plab = document.createElement("span");
+    const unit = String(points.find((p) => p.props?.series_unit)?.props?.series_unit ?? "");
+    plab.textContent = "period";
+    plab.title = unit ? `Values are ${unit}` : "";
+    prow.appendChild(plab);
+
+    const psel = document.createElement("select");
+    const chosen = getLayerPeriod(source) ?? "";
+    const latest = document.createElement("option");
+    latest.value = "";
+    latest.textContent = `latest (${periods[periods.length - 1]})`;
+    psel.appendChild(latest);
+    for (const per of periods) {
+      const o = document.createElement("option");
+      o.value = per;
+      o.textContent = per;
+      if (per === chosen) o.selected = true;
+      psel.appendChild(o);
+    }
+    psel.onchange = () => {
+      setLayerPeriod(source, psel.value || null);
+      bumpStyle(source);
+    };
+    prow.appendChild(psel);
+    box.appendChild(prow);
+  }
+
   // --- colour by -----------------------------------------------------------
   const row = document.createElement("div");
   row.className = "lrow";
@@ -599,7 +640,8 @@ function esc(v: unknown): string {
 
 function propRows(props: Record<string, unknown> | undefined, limit: number): string {
   return Object.entries(props ?? {})
-    .filter(([k, v]) => v != null && v !== "" && k !== "color")
+    // The series is drawn by seriesRows, not as "[object Object]".
+    .filter(([k, v]) => v != null && v !== "" && k !== "color" && k !== "series" && k !== "series_unit")
     .slice(0, limit)
     .map(
       ([k, v]) =>
@@ -608,6 +650,34 @@ function propRows(props: Record<string, unknown> | undefined, limit: number): st
         }</b></div>`,
     )
     .join("");
+}
+
+/**
+ * The whole series, as bars.
+ *
+ * A trend is the point of carrying a series at all, and a trend is not
+ * visible in a column of numbers. Bars scaled to the series' own maximum
+ * make "down a fifth since 2021" readable at a glance; the chosen period is
+ * highlighted so the mark on the globe and the row here agree.
+ */
+function seriesRows(source: string, p: Point): string {
+  const s = seriesOf(p);
+  if (!s) return "";
+  const periods = Object.keys(s).sort();
+  const max = Math.max(...periods.map((k) => s[k]));
+  if (!(max > 0)) return "";
+  const unit = String(p.props?.series_unit ?? "");
+  const chosen = getLayerPeriod(source) ?? periods[periods.length - 1];
+  const fmt = (v: number) =>
+    v >= 1e9 ? `${(v / 1e9).toFixed(2)} G` : v >= 1e6 ? `${(v / 1e6).toFixed(1)} M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)} k` : `${v.toFixed(0)}`;
+  const rows = periods
+    .map((k) => {
+      const v = s[k];
+      const w = Math.max(2, Math.round((v / max) * 100));
+      return `<div class="srow${k === chosen ? " on" : ""}"><span>${esc(k)}</span><i style="width:${w}%"></i><b>${fmt(v)}</b></div>`;
+    })
+    .join("");
+  return `<div class="series"><div class="stitle">${esc(unit || "series")}</div>${rows}</div>`;
 }
 
 /**
@@ -633,6 +703,7 @@ function describe(hit: Picked, limit: number): string {
     <div class="ttitle">${esc(p.label || p.id)}</div>
     <div class="tkind">${esc(sym.label)}</div>
     <div class="tcoord">${p.lat.toFixed(2)}, ${p.lon.toFixed(2)}${altText(p.alt)}</div>
+    ${seriesRows(hit.source, p)}
     ${propRows(p.props, limit)}`;
 }
 

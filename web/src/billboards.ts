@@ -27,6 +27,7 @@ import cloudLightningSvg from "./icons/cloud-lightning.svg?raw";
 import dropletsSvg from "./icons/droplets.svg?raw";
 import snowflakeSvg from "./icons/snowflake.svg?raw";
 import windSvg from "./icons/wind.svg?raw";
+import factorySvg from "./icons/factory.svg?raw";
 import shipSvg from "./icons/ship.svg?raw";
 import wifiOffSvg from "./icons/wifi-off.svg?raw";
 import arrowLeftRightSvg from "./icons/arrow-left-right.svg?raw";
@@ -56,6 +57,7 @@ const SVGS: Record<string, string> = {
   droplets: dropletsSvg,
   snowflake: snowflakeSvg,
   wind: windSvg,
+  factory: factorySvg,
   cable: cableSvg,
   zap: zapSvg,
   "tower-control": towerSvg,
