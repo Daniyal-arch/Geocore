@@ -97,6 +97,8 @@ func main() {
 	reg.Add(feed.NewDatacenters(os.Getenv("PEERINGDB_API_KEY"))) // datacenters, 24 h (PeeringDB)
 	reg.Add(feed.NewDams())                                      // dams, weekly          (Wikidata, CC0)
 	reg.Add(feed.NewConflict())                                  // armed conflict, 12 h (UCDP GED)
+	reg.Add(feed.NewClimateTrace())                              // emissions, 24 h (Climate TRACE — per facility, five-year series)
+	reg.Add(feed.NewMeteoalarm())                                // EU weather alerts, 15 min (Meteoalarm CAP, 38 countries)
 	reg.Add(feed.NewTraffic(os.Getenv("TOMTOM_API_KEY")))        // traffic, on demand only
 
 	// The API advertises each feed's cadence so clients can stop re-fetching a
