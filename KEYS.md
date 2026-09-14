@@ -25,6 +25,7 @@ Updated 2026-09-06.
 | `AISSTREAM_API_KEY` | Live vessel positions | **live**, ~9,000 tracked |
 | `TOMTOM_API_KEY` | Street traffic | held, not yet wired |
 | `ACLED_USERNAME`/`_PASSWORD` | Armed conflict events | **blocked upstream** — see below |
+| `CLOUDFLARE_API_TOKEN` | `internet_outages` — shutdowns, cable cuts, traffic drops, with each country's 7-day traffic curve | **live**. Token template *Read Cloudflare Radar data*, nothing more |
 
 > **All three arrived through a chat transcript and should be rotated.** The
 > Global Fishing Watch token's payload also names the `Taiyo` application — the same one whose

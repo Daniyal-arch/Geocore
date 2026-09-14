@@ -180,6 +180,14 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [203, 166, 132],
     label: "Emissions",
   },
+  internet_outages: {
+    categoryProp: "cause",
+    defaultOn: true,
+    icon: "wifi-off",
+    size: 28,
+    color: [248, 113, 113],
+    label: "Internet outages",
+  },
   eu_weather_alerts: {
     categoryProp: "level",
     defaultOn: true,
@@ -817,6 +825,19 @@ export function rangeFor(source: string, p: Point): number {
       if (t >= 5e6) return RANGE.CONTINENTAL;
       if (t >= 1e6) return RANGE.REGIONAL;
       return RANGE.LOCAL;
+    }
+
+    case "internet_outages": {
+      /**
+       * A curated outage — a shutdown, a cable cut, a grid failure — is the
+       * thing to know about from anywhere. An automatically detected drop
+       * that nobody has verified is a lead, not a finding.
+       */
+      const cause = String(p.props?.cause ?? "");
+      const ongoing = Number(p.props?.ongoing ?? 0) > 0;
+      if (cause !== "TRAFFIC_ANOMALY" || ongoing) return RANGE.ALWAYS;
+      if (Number(p.props?.verified_anomalies ?? 0) > 0) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
     }
 
     case "eu_weather_alerts": {

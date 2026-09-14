@@ -90,6 +90,7 @@ func main() {
 	reg.Add(feed.NewVessels(os.Getenv("AISSTREAM_API_KEY"), log)) // AIS vessels, streamed
 	reg.Add(feed.NewGFWGaps(os.Getenv("GFW_API_KEY")))            // vessels going dark, 6 h
 	reg.Add(feed.NewGFWEncounters(os.Getenv("GFW_API_KEY")))      // meetings at sea, 6 h
+	reg.Add(feed.NewRadar(os.Getenv("CLOUDFLARE_API_TOKEN")))     // internet outages, 15 min (Cloudflare Radar)
 
 	reg.Add(feed.NewAurora()) // aurora forecast, 5 min (NOAA SWPC OVATION)
 	// The PeeringDB key is optional — without it the feed runs anonymously on a
