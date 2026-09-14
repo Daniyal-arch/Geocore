@@ -78,23 +78,48 @@ Ion.defaultAccessToken = "";
 const CLAMPED = HeightReference.CLAMP_TO_GROUND;
 
 /**
- * Altitude exaggeration.
- *
- * Cesium has a true perspective camera, so a satellite at 420 km does read as
- * above the surface at x1 — but only just. At globe range the LEO shell sits a
- * few pixels off the limb and the whole layer looks painted on. x3 is what
- * makes it read as a shell, so it is the default for satellites.
- *
- * TWO CAPS, BECAUSE THE LAYERS ARE NOT ALIKE.
- * heightOf() serves aircraft and the detail view with a hard ceiling, because
- * an uncapped multiplier once threw 2,400 km orbits out to five Earth radii.
- * That ceiling is WRONG for satellites: at x3 it would put GPS (20,200 km) and
- * geostationary (35,786 km) on the same 2,400 km shell as Starlink, collapsing
- * the one thing exaggeration exists to show. orbitHeight() is the
- * satellite-specific mapping, and it preserves order instead of clamping.
+ * Altitude exaggeration for aircraft and the detail view — a plain multiplier
+ * with a hard ceiling, because an uncapped one once threw orbits out to five
+ * Earth radii. Satellites do NOT use this; see orbitHeight, which is a designed
+ * view rather than a scale factor.
  */
 export const ALT_EXAGGERATION = 3;
 const MAX_VISUAL_ALT = 2_400_000;
+
+/**
+ * The satellite "spread" view, in three numbers.
+ *
+ * WHY NOT A MULTIPLIER
+ * x1 is true and looks painted on: at globe range Starlink is 8% of an Earth
+ * radius up, a few pixels off the limb. x3 was tried and failed in two
+ * unrelated ways at once, which is the tell that a single factor is the wrong
+ * tool:
+ *
+ *   - The LEO shell went fuzzy. Starlink spans 340–570 km, a shell ~230 km
+ *     thick; tripling the altitude triples the thickness too, and a 700 km
+ *     band reads as a cloud rather than a ring.
+ *   - The outer orbits landed near the camera. Even compressed, GEO came out
+ *     at ~3.8 Earth radii while the globe-view camera sits at ~5, so the GEO
+ *     ring and the GPS shell were scattered across the viewport IN FRONT of
+ *     the planet — confetti in the corners.
+ *
+ * So: LIFT the low shell by a constant, which moves it off the surface without
+ * changing its thickness, and PULL IN everything above it so all three
+ * populations sit inside the frame, in order.
+ *
+ *   Starlink     550 km  ->   1,150 km   (1.18 R)   tight shell, clear of the limb
+ *   ISS          420 km  ->   1,020 km   (1.16 R)
+ *   Iridium      780 km  ->   1,380 km   (1.22 R)
+ *   GPS       20,200 km  ->   4,690 km   (1.74 R)   a distinct outer shell
+ *   Galileo   23,220 km  ->   5,040 km   (1.79 R)
+ *   GEO       35,786 km  ->   6,490 km   (2.02 R)   a ring, and in frame
+ *
+ * Continuous at the knee, monotonic throughout — nothing overtakes anything.
+ * The tooltip carries the true altitude; this is only where the mark is drawn.
+ */
+const ORBIT_LIFT = 600_000; // added to everything below the knee
+const ORBIT_KNEE = 2_000_000; // true altitude at which compression begins
+const ORBIT_SQUEEZE = 0.115; // slope above the knee
 
 const DEG = Math.PI / 180;
 
@@ -174,7 +199,7 @@ export interface Scene {
    * Space stations always have one; this is for whichever else was clicked.
    */
   focusOrbit(noradId: number | null): void;
-  /** Draw satellites at x3 (spread) or x1 (true altitude). */
+  /** Draw satellites in the spread view, or at true altitude. */
   setOrbitExaggeration(on: boolean): void;
   /** Register a raster overlay. Added hidden; toggle with showOverlay. */
   addOverlay(id: string, url: string, maxZoom: number, credit: string): void;
@@ -1059,36 +1084,19 @@ export function createScene(container: HTMLElement): Scene {
   let orbitFocus: number | null = null;
 
   /**
-   * Whether the satellite layer is drawn at x3. Lives HERE rather than being
-   * passed into setOrbits because the tick below repositions every satellite
-   * four times a second and needs the current value each time — the toggle
-   * used to reach sync() and setDetail() and never this path, which is why the
-   * old button visibly did nothing.
+   * Whether the satellite layer is drawn in the spread view. Lives HERE rather
+   * than being passed into setOrbits because the tick below repositions every
+   * satellite four times a second and needs the current value each time — the
+   * toggle used to reach sync() and setDetail() and never this path, which is
+   * why the old button visibly did nothing.
    */
   let orbitExaggerate = true;
 
-  /**
-   * Visual altitude of a satellite.
-   *
-   * At x1 it is the true altitude. At x3 the low shell is spread by the full
-   * factor, and everything above it is COMPRESSED rather than clamped, so the
-   * three populations keep their order and all stay inside the default view:
-   *
-   *   Starlink   550 km  ->   1,650 km
-   *   ISS        420 km  ->   1,260 km
-   *   GPS     20,200 km  ->  ~11,100 km   (would be 60,600 uncompressed)
-   *   GEO     35,786 km  ->  ~18,100 km   (would be 107,000 — four Earth radii
-   *                                        beyond where the camera sits)
-   *
-   * The knee sits where x3 reaches the old cap, so LEO behaves exactly as it
-   * always did and only the orbits that used to be clamped are treated
-   * differently.
-   */
+  /** Visual altitude of a satellite — true, or the spread view described above. */
   function orbitHeight(altM: number): number {
     if (!orbitExaggerate) return altM;
-    const a = altM * ALT_EXAGGERATION;
-    if (a <= MAX_VISUAL_ALT) return a;
-    return MAX_VISUAL_ALT + (a - MAX_VISUAL_ALT) * 0.15;
+    if (altM <= ORBIT_KNEE) return altM + ORBIT_LIFT;
+    return ORBIT_KNEE + ORBIT_LIFT + (altM - ORBIT_KNEE) * ORBIT_SQUEEZE;
   }
 
   function setOrbitExaggeration(on: boolean) {

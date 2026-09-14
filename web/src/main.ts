@@ -27,7 +27,7 @@ import {
   CATEGORY_PALETTE,
 } from "./symbols";
 import { billboardFor, blankIcons, hasIcon, ICON_NAMES } from "./billboards";
-import { createScene, ALT_EXAGGERATION, type Picked } from "./scene";
+import { createScene, type Picked } from "./scene";
 import type { OrbitElement } from "./orbits";
 
 const REFRESH_MS = 10_000;
@@ -39,10 +39,10 @@ const state = {
   visible: new Set<string>(),
   sources: [] as string[],
   /**
-   * x3 by default. Cesium's perspective camera shows true altitude, but at
-   * globe range the LEO shell then sits a few pixels off the limb and the layer
-   * looks painted on. This is a satellite setting and it lives in the satellite
-   * panel; see the altitude row in renderLegend.
+   * The spread view by default. Cesium's perspective camera shows true
+   * altitude, but at globe range the LEO shell then sits a few pixels off the
+   * limb and the layer looks painted on. This is a satellite setting and it
+   * lives in the satellite panel; see the altitude row in renderLegend.
    */
   exaggerate: true,
   spinning: true,
@@ -368,9 +368,12 @@ function layerPanel(source: string): HTMLElement {
     arow.appendChild(alab);
 
     const asel = document.createElement("select");
+    // "spread" is not a multiplier — see orbitHeight in scene.ts. The low
+    // shell is lifted clear of the surface without being thickened, and the
+    // outer orbits are pulled in so GPS and geostationary sit in frame.
     for (const [v, text] of [
-      ["3", `x${ALT_EXAGGERATION} — spread the shells`],
-      ["1", "x1 — true scale"],
+      ["3", "spread — shells lifted, outer orbits in frame"],
+      ["1", "true altitude"],
     ]) {
       const o = document.createElement("option");
       o.value = v;
