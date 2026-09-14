@@ -181,6 +181,17 @@ Each would have been a silent wrong-data bug:
   as neither a number nor an empty string.
 - **NOAA OVATION gives longitude FIRST and on 0..359**, not -180..180. Read
   naively the entire aurora appears over the Pacific.
+- **Climate TRACE's `Sector` field holds the SUBSECTOR** ("oil-and-gas-production");
+  the sector you filtered by is not echoed. Its top emitters overall are
+  `net-forest-land` and `removals` — nations, with a centroid — not facilities.
+  `limit=300` answers in 8 s; `limit=1000` timed out mid-stream at 90 s.
+- **Meteoalarm alerts carry no coordinates** — an EMMA_ID and a region name per
+  area, and the metadata API behind the ids is 401. Two languages per alert; the
+  English block's `areaDesc` is what to geocode.
+- **Nominatim jsonv2 names the OSM key `category`, not `class`.** A filter on
+  `class` matches nothing, silently. And its top hit for "Kreis Nordfriesland -
+  Küste" was a holiday apartment: accept only boundaries and administrative
+  places, or a storm warning lands on a guesthouse.
 
 ## The remaining gate
 

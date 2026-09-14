@@ -8,17 +8,21 @@ Update the checkbox when a feed lands. See [KEYS.md](KEYS.md) for credentials.
 
 ```
 96  distinct sources found
-25  done          ███████░░░░░░░░░░░░░░░░░░░░░  26%  ~80,000 live points
+27  done          ████████░░░░░░░░░░░░░░░░░░░░  28%  ~80,000 live points
  1  genuinely remaining — listed below
- 2  blocked upstream (one dead endpoint, one needs a key)
-68  out of scope — every one with a reason below
+ 1  blocked upstream (needs a key)
+67  out of scope — every one with a reason below
+
+Beyond the registry: Climate TRACE (emissions per facility, five-year series)
+is the first source added because it is DECISION data rather than because a
+reference repo had it. Ranking rule from here: usable data first, then looks.
 ```
 
 Running progress, verified endpoints and schema traps: [memory/DATA.md](memory/DATA.md).
 
 ---
 
-## ✅ Done — 18
+## ✅ Done — 20
 
 All keyless. Each endpoint was hit live and its real payload inspected *before* the
 parser was written — which caught six type surprises that would otherwise have been
@@ -26,6 +30,8 @@ silent runtime failures.
 
 | Feed id | Source | Interval | Live count | Notes |
 |---|---|---|---|---|
+| `emissions` | Climate TRACE | 24 h | 1,800 | top 300 per point-like sector; **five-year series per facility**; land-use sectors excluded — their centroid is the middle of a country |
+| `eu_weather_alerts` | Meteoalarm CAP, 38 countries | 15 min | ~60–200 | yellow+ only; **no coordinates upstream** — regions geocoded by name once, ~75% placeable, the rest counted |
 | `dams` | Wikidata (SPARQL) | weekly | 6,701 | height read **with its unit** — 156 record feet; one row per *statement*, so deduped |
 | `datacenters` | PeeringDB | 24 h | 5,256 | of 5,861 — `latitude` is nullable, ~600 were never geocoded |
 | `power_plants` | WRI Global Power Plant DB | 24 h | 3,245 | 12 MB CSV; filtered ≥500 MW **+ all nuclear** from 34,936 |
@@ -61,10 +67,11 @@ verified 2026-09-05; status, size and field names are in
   index, then fetch each city's `station_information` + `station_status`. The only
   multi-endpoint feed in the registry. Thousands of points, visually dense.
 
-### Blocked upstream, not by us — 2
+### Blocked upstream, not by us — 1
 
-- [ ] ~~**Meteoalarm** (EU weather alerts)~~ — legacy feed returns **404**. EU alert coverage
-  is impossible until a replacement endpoint is identified; NWS is US-only.
+- [x] ~~**Meteoalarm** (EU weather alerts)~~ — the legacy feed does 404, but the **v1 API
+  works** (`feeds.meteoalarm.org/api/v1/warnings/feeds-<country>`). Built. See the
+  geocoding note under "Landed" — the alerts carry region names, not coordinates.
 - [ ] ~~**Cloudflare Radar**~~ — the registry listed it keyless; the live endpoint returns
   **400** without `X-Auth-Key`/Bearer. Moved to [KEYS.md](KEYS.md).
 
@@ -74,6 +81,20 @@ Submarine cables (routes *and* landing points), power plants, airports, OpenSky 
 aircraft, NASA FIRMS, AIS vessels, Global Fishing Watch gaps and encounters, UCDP armed
 conflict, TomTom traffic, GVP volcanoes, USGS volcano alerts, NIFC wildfires, EMSC
 earthquakes, and the deforestation raster overlay.
+
+Then two chosen for decision value rather than registry completeness:
+
+- **Climate TRACE** — emissions per facility per year, observed rather than
+  self-reported. Keyless. The first layer with a **time series**: pick a year in the
+  panel and the globe redraws as that year; the tooltip shows the trend as bars.
+  The API's top emitters overall are country-scale land areas, excluded on purpose.
+- **Meteoalarm** — official EU weather warnings, CAP, 38 national services. The
+  catch is that alerts name regions and carry **no coordinates**, and the geometry
+  API is authenticated. Regions are geocoded by name via Nominatim once, cached
+  permanently; only boundaries and administrative places are accepted (the first
+  hit for one coastal zone was a holiday apartment); Spain's forecast zones fall
+  back to their province and are marked approximate. Unplaced regions are counted
+  in the log on every poll.
 
 Three that this list had recorded as blocked, and what actually unblocked each:
 
