@@ -172,6 +172,23 @@ export const getBbox = (
  * Only satellites publish one today. See orbits.ts for why this matters: it is
  * the difference between 3.2 MB every ten seconds and 2 MB every six hours.
  */
+/**
+ * A value with no place. Indices, prices, the odds on a question: real inputs,
+ * none of them anywhere, so they are never points. They ship as elements and
+ * draw as a strip under the Economy heading. Same series contract as a point.
+ */
+export interface Gauge {
+  id: string;
+  label: string;
+  value: number;
+  unit?: string;
+  change_pct?: number;
+  series?: Record<string, number>;
+  note?: string;
+  link?: string;
+  time: string;
+}
+
 export const getElements = <T>(source: string) =>
   get<T>(`/feeds/${encodeURIComponent(source)}/elements`);
 

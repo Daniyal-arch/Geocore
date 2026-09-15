@@ -38,6 +38,11 @@ export type Group =
   | "economy"
   | "news";
 
+/** True for layers that draw as a strip of gauges rather than as marks. */
+export function isGaugeSource(source: string): boolean {
+  return SYMBOLS[source]?.gauges === true;
+}
+
 export const GROUPS: Array<{ id: Group; label: string }> = [
   { id: "hazards", label: "Hazards & weather" },
   { id: "conflict", label: "Conflict & security" },
@@ -54,6 +59,12 @@ export const GROUPS: Array<{ id: Group; label: string }> = [
 export interface Symbol {
   /** Which heading of the layer panel this belongs under. */
   group: Group;
+  /**
+   * The layer is GAUGES, not marks: values with no place, drawn as a strip
+   * in the panel and never on the globe. Its feed returns no points; its
+   * elements carry the gauges.
+   */
+  gauges?: boolean;
   /**
    * Shown when the page loads.
    *
@@ -290,6 +301,24 @@ export const SYMBOLS: Record<string, Symbol> = {
     size: 24,
     color: [251, 191, 36],
     label: "Displaced people",
+  },
+  markets: {
+    group: "economy",
+    gauges: true,
+    defaultOn: true,
+    icon: "chart",
+    size: 20,
+    color: [134, 239, 172],
+    label: "Markets",
+  },
+  prediction_markets: {
+    group: "economy",
+    gauges: true,
+    defaultOn: true,
+    icon: "chart",
+    size: 20,
+    color: [253, 224, 71],
+    label: "Geopolitical odds (Polymarket)",
   },
   bgp_hijacks: {
     group: "cyber",

@@ -20,6 +20,7 @@ import {
   SYMBOLS,
   DEFAULT_SYMBOL,
   GROUPS,
+  isGaugeSource,
   symbolFor,
   setLayerStyle,
   getLayerStyle,
@@ -34,6 +35,7 @@ import {
 import { billboardFor, blankIcons, hasIcon, ICON_NAMES } from "./billboards";
 import { createScene, type Picked } from "./scene";
 import type { OrbitElement } from "./orbits";
+import type { Gauge } from "./api";
 
 const REFRESH_MS = 10_000;
 
@@ -65,6 +67,9 @@ const state = {
   styleRev: new Map<string, number>(),
   /** Orbital elements, refreshed on the feed's own long interval. */
   orbits: [] as OrbitElement[],
+  /** Gauge layers' values, by source, refreshed on each feed's interval. */
+  gauges: new Map<string, Gauge[]>(),
+  gaugesAt: new Map<string, number>(),
   orbitsAt: 0,
   /** Latest per-feed status from /feeds, for counts and error badges. */
   feeds: new Map<string, FeedStatus>(),
@@ -95,6 +100,8 @@ function dueSources(): string[] {
     // propagated in the browser; asking for positions too would download 3.2 MB
     // every ten seconds to draw a layer that is already on screen and moving.
     if (src === "satellites") return false;
+    // Gauge layers have no points; their values come as elements, below.
+    if (isGaugeSource(src)) return false;
     // Never seen it: always pull, whatever the cadence.
     if (!state.data.has(src)) return true;
     const secs = state.feeds.get(src)?.interval_seconds ?? 0;
@@ -252,7 +259,9 @@ function layerRow(source: string): HTMLElement {
     const count =
       source === "satellites"
         ? state.orbits.length
-        : (state.data.get(source)?.length ?? 0);
+        : isGaugeSource(source)
+          ? (state.gauges.get(source)?.length ?? 0)
+          : (state.data.get(source)?.length ?? 0);
     const nTrails = state.trails.get(source)?.length ?? 0;
     const on = state.visible.has(source);
 
@@ -309,9 +318,87 @@ function layerRow(source: string): HTMLElement {
     row.appendChild(more);
 
     frag.appendChild(row);
-    if (state.expanded === source) frag.appendChild(layerPanel(source));
+    // A gauge layer's content IS its panel: switched on, the strip shows
+    // under the row; there is nothing on the globe to toggle.
+    if (isGaugeSource(source)) {
+      if (on) frag.appendChild(gaugeStrip(source));
+    } else if (state.expanded === source) {
+      frag.appendChild(layerPanel(source));
+    }
   }
   return frag;
+}
+
+/**
+ * The strip: one line per gauge — label, value, change — and the week as
+ * bars underneath, the same bars the tooltip draws for a point's series.
+ * Odds are read differently from prices: 95% is not "up 11%", it is "near
+ * certain", so the change is shown in points for odds and percent otherwise.
+ */
+function gaugeStrip(source: string): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "gstrip";
+  const gauges = state.gauges.get(source) ?? [];
+  if (!gauges.length) {
+    box.innerHTML = `<div class="gempty">loading…</div>`;
+    return box;
+  }
+  for (const g of gauges) {
+    const row = document.createElement(g.link ? "a" : "div");
+    row.className = "grow";
+    if (g.link) {
+      (row as HTMLAnchorElement).href = g.link;
+      (row as HTMLAnchorElement).target = "_blank";
+      (row as HTMLAnchorElement).rel = "noopener";
+    }
+    const isOdds = (g.unit ?? "").includes("odds");
+    const val = isOdds ? `${g.value.toFixed(g.value < 10 ? 1 : 0)}%` : fmtValue(g.value, g.unit);
+    let change = "";
+    let cls = "";
+    if (g.change_pct != null && g.series) {
+      const keys = Object.keys(g.series).sort();
+      const prev = keys.length >= 2 ? g.series[keys[keys.length - 2]] : undefined;
+      if (isOdds && prev != null) {
+        const pts = g.value - prev;
+        change = `${pts >= 0 ? "+" : ""}${pts.toFixed(1)} pt`;
+        cls = pts > 0 ? "up" : pts < 0 ? "down" : "";
+      } else {
+        change = `${g.change_pct >= 0 ? "+" : ""}${g.change_pct.toFixed(2)}%`;
+        cls = g.change_pct > 0 ? "up" : g.change_pct < 0 ? "down" : "";
+      }
+    }
+    const bars = g.series ? sparkBars(g.series) : "";
+    row.innerHTML = `
+      <div class="gline"><span class="glabel" title="${esc(g.note ?? "")}">${esc(g.label)}</span>
+        <b class="gval">${esc(val)}</b><span class="gchg ${cls}">${esc(change)}</span></div>
+      ${bars}`;
+    box.appendChild(row);
+  }
+  return box;
+}
+
+function fmtValue(v: number, unit?: string): string {
+  const num =
+    v >= 10000 ? v.toLocaleString(undefined, { maximumFractionDigits: 0 })
+    : v >= 100 ? v.toFixed(1)
+    : v.toFixed(2);
+  return unit ? `${num} ${unit}` : num;
+}
+
+/** Bars scaled between the series' own min and max, so a 2% move is visible. */
+function sparkBars(series: Record<string, number>): string {
+  const keys = Object.keys(series).sort();
+  const vals = keys.map((k) => series[k]);
+  const lo = Math.min(...vals);
+  const hi = Math.max(...vals);
+  const span = hi - lo || 1;
+  const cells = keys
+    .map((k, i) => {
+      const h = 3 + Math.round(((vals[i] - lo) / span) * 11);
+      return `<i style="height:${h}px" title="${esc(k)}: ${vals[i]}"></i>`;
+    })
+    .join("");
+  return `<div class="gspark">${cells}</div>`;
 }
 
 /**
@@ -914,6 +1001,19 @@ async function refresh() {
         }
       }
       scene.setOrbits(state.orbits, state.visible.has("satellites"));
+    }
+
+    // GAUGES come as elements too, on each feed's own cadence.
+    for (const src of state.sources.filter(isGaugeSource)) {
+      const every = Math.max(REFRESH_MS, (state.feeds.get(src)?.interval_seconds ?? 900) * 1000);
+      if (Date.now() - (state.gaugesAt.get(src) ?? 0) < every) continue;
+      state.gaugesAt.set(src, Date.now());
+      try {
+        state.gauges.set(src, await getElements<Gauge[]>(src));
+        renderLegend();
+      } catch (err) {
+        console.warn(`[gauges] ${src} fetch failed`, err);
+      }
     }
 
     const wanted = state.sources.filter((s) => TRAIL_SOURCES.includes(s));
