@@ -38,6 +38,14 @@ Updated 2026-09-06.
 |---|---|---|
 | `PEERINGDB_API_KEY` | `datacenters` — 5,256 facilities | Runs anonymously. PeeringDB quotas anonymous bulk reads hard: their own 429 reads *"Request was throttled. Expected available in 56 minutes. Authenticate for less restrictions."* One pass a day fits inside the anonymous quota; several in an hour do not. Free — log in at peeringdb.com, Profile → API Keys. |
 
+**Free with registration — one form each:**
+
+| Key | Unlocks |
+|---|---|
+| `RANSOMWARE_LIVE_API_KEY` | ransomware.live **PRO** (free, 500k calls/month) — victims by country, groups, recent attacks. The public v2 API is documented but every path now returns the site's 404 page. Register at [my.ransomware.live](https://my.ransomware.live). |
+| `THREATFOX_AUTH_KEY` | abuse.ch ThreatFox / URLhaus / MalwareBazaar IOCs — now require a free Auth-Key |
+| `ALERTS_IN_UA_TOKEN` | alerts.in.ua — Ukraine sirens, the official API (Neptun mirrors the same data keyless) |
+
 **Still needed, in the order they would pay off:**
 
 | Key | Unlocks | Effort once held |

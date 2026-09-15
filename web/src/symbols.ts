@@ -291,6 +291,33 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [251, 191, 36],
     label: "Displaced people",
   },
+  bgp_hijacks: {
+    group: "cyber",
+    categoryProp: "level",
+    defaultOn: true,
+    icon: "route",
+    size: 26,
+    color: [248, 113, 113],
+    label: "BGP hijacks",
+  },
+  rogue_netblocks: {
+    group: "cyber",
+    categoryProp: "country",
+    dense: true,
+    icon: "shield-alert",
+    size: 16,
+    color: [251, 146, 60],
+    label: "Rogue netblocks (Spamhaus DROP)",
+  },
+  tor_exits: {
+    group: "cyber",
+    categoryProp: "country",
+    dense: true,
+    icon: "eye-off",
+    size: 16,
+    color: [167, 139, 250],
+    label: "Tor exit nodes",
+  },
   ucdp_conflict: {
     group: "conflict",
     categoryProp: "violence",
@@ -549,6 +576,10 @@ export function sizeFor(source: string, p: Point, base: number): number {
     if (t == null || t <= 0) return Math.max(10, base * 0.5);
     const mt = t / 1e6;
     return Math.max(12, Math.min(40, base * (0.7 + Math.log10(Math.max(1, mt)) * 0.55)));
+  }
+  if (source === "tor_exits" || source === "rogue_netblocks") {
+    const n = Number(p.props?.count ?? p.props?.netblocks ?? 1);
+    return Math.max(10, Math.min(30, base * (0.6 + Math.log10(n) * 0.5)));
   }
   if (source === "displacement") {
     // Log scale from 50 k to 10 M, in the chosen year.
@@ -949,6 +980,21 @@ export function rangeFor(source: string, p: Point): number {
       if (t >= 30e6) return RANGE.ALWAYS;
       if (t >= 5e6) return RANGE.CONTINENTAL;
       if (t >= 1e6) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "bgp_hijacks":
+      // A day's worth, already filtered by confidence. Small, and current.
+      return RANGE.ALWAYS;
+
+    case "tor_exits":
+    case "rogue_netblocks": {
+      // Sized and tiered by how much sits at a place: a hundred exits in one
+      // datacentre is a landmark; three is local colour.
+      const n = Number(p.props?.count ?? p.props?.netblocks ?? 0);
+      if (n >= 40) return RANGE.ALWAYS;
+      if (n >= 10) return RANGE.CONTINENTAL;
+      if (n >= 3) return RANGE.REGIONAL;
       return RANGE.LOCAL;
     }
 

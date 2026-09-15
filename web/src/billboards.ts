@@ -33,6 +33,9 @@ import satelliteDishSvg from "./icons/satellite-dish.svg?raw";
 import biohazardSvg from "./icons/biohazard.svg?raw";
 import usersSvg from "./icons/users.svg?raw";
 import wavesSvg from "./icons/waves.svg?raw";
+import shieldAlertSvg from "./icons/shield-alert.svg?raw";
+import routeSvg from "./icons/route.svg?raw";
+import eyeOffSvg from "./icons/eye-off.svg?raw";
 import cableSvg from "./icons/cable.svg?raw";
 import zapSvg from "./icons/zap.svg?raw";
 import towerSvg from "./icons/tower-control.svg?raw";
@@ -65,6 +68,9 @@ const SVGS: Record<string, string> = {
   biohazard: biohazardSvg,
   users: usersSvg,
   waves: wavesSvg,
+  "shield-alert": shieldAlertSvg,
+  route: routeSvg,
+  "eye-off": eyeOffSvg,
   cable: cableSvg,
   zap: zapSvg,
   "tower-control": towerSvg,

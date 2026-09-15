@@ -92,11 +92,17 @@ func main() {
 	// source. A missing key therefore removes one layer and changes nothing
 	// else: the server starts, the other feeds poll, and no branch is needed
 	// here to describe what is absent.
-	reg.Add(feed.NewFIRMS(os.Getenv("FIRMS_MAP_KEY")))            // global active fires, 1 h
-	reg.Add(feed.NewVessels(os.Getenv("AISSTREAM_API_KEY"), log)) // AIS vessels, streamed
-	reg.Add(feed.NewGFWGaps(os.Getenv("GFW_API_KEY")))            // vessels going dark, 6 h
-	reg.Add(feed.NewGFWEncounters(os.Getenv("GFW_API_KEY")))      // meetings at sea, 6 h
-	reg.Add(feed.NewRadar(os.Getenv("CLOUDFLARE_API_TOKEN")))     // internet outages, 15 min (Cloudflare Radar)
+	reg.Add(feed.NewFIRMS(os.Getenv("FIRMS_MAP_KEY")))             // global active fires, 1 h
+	reg.Add(feed.NewVessels(os.Getenv("AISSTREAM_API_KEY"), log))  // AIS vessels, streamed
+	reg.Add(feed.NewGFWGaps(os.Getenv("GFW_API_KEY")))             // vessels going dark, 6 h
+	reg.Add(feed.NewGFWEncounters(os.Getenv("GFW_API_KEY")))       // meetings at sea, 6 h
+	reg.Add(feed.NewRadar(os.Getenv("CLOUDFLARE_API_TOKEN")))      // internet outages, 15 min (Cloudflare Radar)
+	reg.Add(feed.NewBGPHijacks(os.Getenv("CLOUDFLARE_API_TOKEN"))) // BGP hijacks, 15 min (Cloudflare Radar)
+
+	// --- cyber, keyless -------------------------------------------------------
+	// Address lists, placed through the shared IP geocoder (ip-api, cached).
+	reg.Add(feed.NewTor())      // Tor exit nodes, 1 h
+	reg.Add(feed.NewSpamhaus()) // Spamhaus DROP netblocks, 6 h
 
 	reg.Add(feed.NewAurora()) // aurora forecast, 5 min (NOAA SWPC OVATION)
 	// The PeeringDB key is optional — without it the feed runs anonymously on a
