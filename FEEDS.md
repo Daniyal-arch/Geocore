@@ -11,7 +11,8 @@ Update the checkbox when a feed lands. See [KEYS.md](KEYS.md) for credentials.
 27  done          ████████░░░░░░░░░░░░░░░░░░░░  28%  ~80,000 live points
  1  genuinely remaining — listed below
  1  blocked upstream (needs a key)
-67  out of scope — every one with a reason below
+ 2  excluded by decision — USGS Water, OpenAQ (bare readings, no event)
+65  backlog — every category is wanted; grouped in the UI, added in batches
 
 Beyond the registry: Climate TRACE (emissions per facility, five-year series)
 is the first source added because it is DECISION data rather than because a
@@ -121,25 +122,32 @@ Three needed concepts the original registry did not anticipate, all now in place
 
 ---
 
-## ⏸ Deferred — with reasons
+## 📋 Backlog — by category
 
-Not "later maybe" — each has a specific reason.
+**Nothing here is ruled out.** An earlier revision of this file called these
+"out of scope"; that was the author's framing, not a product decision, and it
+was wrong — the product is real-time intelligence across every category, with
+the layer panel grouped so breadth does not become clutter. The only exclusions
+on record are **USGS Water** and **OpenAQ** (bare sensor readings with no event
+semantics). Everything below is to be verified with a real request and added.
 
-| Source | Why deferred |
+The notes are what each one needs, not why it is skipped.
+
+| Source | What it needs |
 |---|---|
 | **AISStream vessels** | WebSocket, not polling. Genuinely different pattern — deserves its own session. Handler exists in the private repo. |
-| **Telegram channels** | Most brittle thing in the registry. IRONSIGHT admits it uses "unofficial or undocumented public endpoints that may break without notice." |
-| **Google Photorealistic 3D Tiles** | **Paid**, and cost scales per user. It is why gods-eye-view looks the way it does. |
-| **CCTV networks** (22k cameras) | Ethics review first — see the boundary in README before any camera lands. |
-| **KiwiSDR · OpenMHZ · Meshtastic · APRS** | Niche; audio/radio rather than map points. |
-| **Shodan** | Paid per query. |
+| **Telegram channels** | Unofficial endpoints (`t.me/s/<channel>` HTML) that IRONSIGHT admits "may break without notice" — build with that expectation, and a loud failure mode. |
+| **Google Photorealistic 3D Tiles** | **Paid**, per user. Needs a billing decision first. |
+| **CCTV** | Official public traffic-camera APIs (Singapore LTA, Taiwan THB, Ireland TII, Iceland, Austria) are straightforward. Scraped private cameras go through the boundary in README first. |
+| **KiwiSDR · OpenMHZ · Meshtastic · APRS** | Receiver and system locations are points; APRS needs a key. |
+| **Shodan** | The search API is paid; **InternetDB** is keyless per-IP and enough to enrich the cyber layers. |
 | **Sentinel-1 SAR / OPERA / EGMS** | Needs NASA Earthdata auth and heavy processing. Belongs to the archive phase. |
 | **Sentinel-2 imagery** | Belongs to the archive phase — reading COGs client-side, not polling. |
-| **RIPEstat · abuse.ch · CISA KEV · NVD · OpenSanctions · Wikidata** | Cyber/entity domain. Not geospatial-first; adds surface without adding to the globe. *Wikidata's **geospatial** slice is the exception and now backs the `dams` layer — the entity/cyber use of it is still out of scope.* |
-| **Yahoo Finance · CoinGecko · Polymarket · FRED · SEC EDGAR** | Markets domain. `world-intel-mcp` covers it well; not what differentiates us. |
-| **ACLED · UCDP · UNHCR · WHO/ProMED** | Valuable, but slow-moving (weekly to annual). Better as archive layers than live feeds. |
-| **News RSS · GDELT · Google News** | 119 feeds is a content-aggregation product of its own. Decide if we are in that business first. |
-| **DeepState Map · Neptun · Tzeva Adom · alerts.com.ua** | Single-conflict regional feeds. IRONSIGHT owns this niche. |
+| **Tor exits · Spamhaus DROP · abuse.ch · ransomware.live · CISA KEV · NVD** | IP-keyed feeds need geolocation (ip-api, 45/min) and a **Cyber** group in the panel. KEV/NVD carry no location — vendor-level, a HUD list rather than marks. |
+| **Yahoo Finance · CoinGecko · Polymarket · FRED · World Bank** | Not map points — an **Economy** strip/HUD with time series. Polymarket's geopolitical odds are the most intelligence-shaped. FRED needs a key. |
+| **ACLED · UNHCR · WHO DON** | UCDP is built. ACLED is blocked by its EULA and a 403, not by us. UNHCR and WHO are country-level → the geocoder places them. |
+| **News RSS · GDELT GEO · Reddit · Telegram** | A **News** group. GDELT GEO gives geojson points per hour; RSS needs a place-name extraction step to reach the globe. |
+| **DeepState Map · Neptun · Tzeva Adom · alerts.in.ua** | Single-conflict feeds, high value while those conflicts run. alerts.in.ua needs a token; Tzeva Adom may be geo-blocked. |
 
 ---
 
@@ -201,16 +209,17 @@ AISStream vessels · ACLED · Global Fishing Watch
 Meteoalarm (legacy feed 404 — **EU weather alerts remain uncovered**) ·
 ReliefWeb v1 (410 Gone) · GVP `Eruptions1960` WFS layer (400)
 
-### Out of scope, with the reason — 64
+### Backlog — 65, all wanted
 
-Unchanged from the deferral table above, and these are decisions rather than
-backlog: **paid** (Google Photorealistic 3D Tiles, Shodan) · **ethics gate**
-(CCTV networks — see the boundary in README) · **different transport** (Telegram,
-AISStream WebSocket) · **archive phase, not live** (Sentinel-1/-2, OPERA, EGMS,
-Earth Engine, Resource Watch) · **not geospatial-first** (RIPEstat, abuse.ch,
-CISA KEV, NVD, OpenSanctions, Wikidata) · **markets** (Yahoo Finance, CoinGecko,
-Polymarket, FRED, SEC EDGAR) · **too slow-moving for a live feed** (ACLED, UCDP,
-UNHCR, WHO/ProMED) · **a content product of its own** (119 news RSS feeds, GDELT,
-Google News) · **single-conflict regional** (DeepState Map, Neptun, Tzeva Adom,
-alerts.com.ua) · **niche, non-map** (KiwiSDR, OpenMHZ, Meshtastic, APRS) ·
-**bare sensor readings with no event semantics** (USGS Water, OpenAQ).
+See the category table above. These are to be added, grouped in the panel as
+they land: **cyber** (Tor exits, DROP, abuse.ch, ransomware.live, KEV/NVD) ·
+**economy** (Polymarket, CoinGecko, Yahoo/Stooq, World Bank, FRED) · **news**
+(GDELT GEO, RSS, Reddit, Telegram) · **conflict** (DeepState, Neptun, Tzeva
+Adom, alerts.in.ua, UNHCR, WHO DON, sanctions) · **CCTV** (official public
+traffic-camera APIs first) · **radio** (KiwiSDR, OpenMHZ, Meshtastic, APRS) ·
+**archive phase** (Sentinel-1/-2, OPERA, EGMS, Earth Engine, Resource Watch) ·
+**paid, pending a decision** (Google 3D Tiles, Shodan search).
+
+### Excluded by decision — 2
+
+**USGS Water** and **OpenAQ** — bare sensor readings with no event semantics.
