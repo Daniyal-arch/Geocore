@@ -32,6 +32,7 @@ export type Group =
   | "space"
   | "hazards"
   | "conflict"
+  | "humanitarian"
   | "infrastructure"
   | "cyber"
   | "economy"
@@ -40,6 +41,7 @@ export type Group =
 export const GROUPS: Array<{ id: Group; label: string }> = [
   { id: "hazards", label: "Hazards & weather" },
   { id: "conflict", label: "Conflict & security" },
+  { id: "humanitarian", label: "Health & humanitarian" },
   { id: "air", label: "Air" },
   { id: "sea", label: "Sea" },
   { id: "space", label: "Space" },
@@ -253,6 +255,32 @@ export const SYMBOLS: Record<string, Symbol> = {
     size: 28,
     color: [251, 146, 60],
     label: "GPS interference",
+  },
+  ukraine_air_alerts: {
+    group: "conflict",
+    categoryProp: "threat",
+    defaultOn: true,
+    icon: "triangle-alert",
+    size: 26,
+    color: [239, 68, 68],
+    label: "Ukraine air-raid alerts",
+  },
+  disease_outbreaks: {
+    group: "humanitarian",
+    categoryProp: "disease",
+    defaultOn: true,
+    icon: "biohazard",
+    size: 30,
+    color: [163, 230, 53],
+    label: "Disease outbreaks",
+  },
+  displacement: {
+    group: "humanitarian",
+    categoryProp: "country",
+    icon: "users",
+    size: 24,
+    color: [251, 191, 36],
+    label: "Displaced people",
   },
   ucdp_conflict: {
     group: "conflict",
@@ -512,6 +540,12 @@ export function sizeFor(source: string, p: Point, base: number): number {
     if (t == null || t <= 0) return Math.max(10, base * 0.5);
     const mt = t / 1e6;
     return Math.max(12, Math.min(40, base * (0.7 + Math.log10(Math.max(1, mt)) * 0.55)));
+  }
+  if (source === "displacement") {
+    // Log scale from 50 k to 10 M, in the chosen year.
+    const n = valueAt(source, p, Number(p.props?.displaced_total ?? 0));
+    if (n == null || n <= 0) return Math.max(10, base * 0.5);
+    return Math.max(14, Math.min(40, base * (0.6 + Math.log10(Math.max(1, n / 50e3)) * 0.45)));
   }
   if (source === "aurora") {
     // Probability drives the dot size, so the oval reads as a gradient rather
@@ -907,6 +941,23 @@ export function rangeFor(source: string, p: Point): number {
       if (t >= 5e6) return RANGE.CONTINENTAL;
       if (t >= 1e6) return RANGE.REGIONAL;
       return RANGE.LOCAL;
+    }
+
+    case "ukraine_air_alerts":
+      // Every active alert is current, and the layer is small.
+      return RANGE.ALWAYS;
+
+    case "disease_outbreaks":
+      // WHO only publishes what matters; a handful of marks worldwide.
+      return RANGE.ALWAYS;
+
+    case "displacement": {
+      // People hosted, log-ish tiers. A million is a crisis you can see from
+      // orbit; fifty thousand is a regional fact.
+      const n = Number(p.props?.displaced_total ?? 0);
+      if (n >= 1e6) return RANGE.ALWAYS;
+      if (n >= 250e3) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
     }
 
     case "gps_interference": {
