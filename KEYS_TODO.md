@@ -12,12 +12,12 @@ Tick the box when the key is in `.env`. Never commit `.env`; it is gitignored.
   few restarts an hour exhausts. One key removes the throttle permanently.
   → [peeringdb.com](https://www.peeringdb.com) → log in → *Profile* → *API Keys*.
 
-- [ ] **`RANSOMWARE_LIVE_API_KEY`** — ransomware victims by country and group, recent
+- [x] **`RANSOMWARE_LIVE_API_KEY`** — ransomware victims by country and group, recent
   attacks. Their free public API is documented but every path now returns the site's
   404 page; the PRO tier is free (500k calls/month) with registration.
   → [my.ransomware.live](https://my.ransomware.live) → sign up → API key.
 
-- [ ] **`THREATFOX_AUTH_KEY`** — abuse.ch ThreatFox, URLhaus and MalwareBazaar: live
+- [x] **`THREATFOX_AUTH_KEY`** — abuse.ch ThreatFox, URLhaus and MalwareBazaar: live
   malware and C2 indicators with IPs to geolocate. One key serves all three.
   → [auth.abuse.ch](https://auth.abuse.ch) → sign up → *Auth-Key*.
 
@@ -42,22 +42,22 @@ Tick the box when the key is in `.env`. Never commit `.env`; it is gitignored.
   → [transparency.entsoe.eu](https://transparency.entsoe.eu) → register → email
   `transparency@entsoe.eu` with subject *Restful API access*.
 
-- [ ] **`FRED_API_KEY`** — US macro series (rates, spreads, oil inventories) for the
+- [x] **`FRED_API_KEY`** — US macro series (rates, spreads, oil inventories) for the
   Economy strip.
   → [fred.stlouisfed.org/docs/api/api_key.html](https://fred.stlouisfed.org/docs/api/api_key.html).
 
-- [ ] **`N2YO_API_KEY`** — satellite pass predictions and radio-frequency metadata,
+- [x] **`N2YO_API_KEY`** *(held; not wired — CelesTrak and Space-Track already cover it)* — satellite pass predictions and radio-frequency metadata,
   to enrich the satellites layer.
   → [n2yo.com/login](https://www.n2yo.com/login/) → *API* → generate.
 
-- [ ] **`SPACETRACK_USER` / `SPACETRACK_PASS`** — the authoritative catalogue behind
+- [x] **`SPACETRACK_USER` / `SPACETRACK_PASS`** — the authoritative catalogue behind
   CelesTrak, including decay and conjunction data.
   → [space-track.org](https://www.space-track.org) → create account.
 
-- [ ] **`APRS_FI_API_KEY`** — amateur-radio position reports worldwide (APRS).
+- [x] **`APRS_FI_API_KEY`** *(held; not wired — the API is per-callsign only, no global layer)* — amateur-radio position reports worldwide (APRS).
   → [aprs.fi](https://aprs.fi) → *My account* → API key.
 
-- [ ] **`REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET`** — r/worldnews and regional
+- [~] **`REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET`** *(app creation blocked until Reddit approves the API registration ticket)* — r/worldnews and regional
   subreddits for the News strip. The JSON endpoints block unauthenticated clients.
   → [reddit.com/prefs/apps](https://www.reddit.com/prefs/apps) → *create app*
   (script type).

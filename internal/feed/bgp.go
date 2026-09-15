@@ -8,6 +8,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"golang.org/x/text/language"
+	"golang.org/x/text/language/display"
 )
 
 // BGP hijacks — someone announcing address space that is not theirs.
@@ -216,12 +219,19 @@ func plural(n int) string {
 	return "s"
 }
 
-// countryNameOf gives the geocoder a name for an ISO code when the feed only
-// carries the code. Nominatim resolves the code itself with countrycodes set,
-// so the name only has to be non-empty and sane.
+// countryNameOf gives an ISO 3166-1 alpha-2 code its English name, for the
+// geocoder and for labels. x/text carries the CLDR table — every code,
+// including Kosovo — and the small map below is kept as the fallback for
+// anything CLDR spells unhelpfully ("Congo - Kinshasa").
 func countryNameOf(cc string) string {
+	cc = strings.ToUpper(cc)
 	if n, ok := isoNames[cc]; ok {
 		return n
+	}
+	if r, err := language.ParseRegion(cc); err == nil {
+		if n := display.English.Regions().Name(r); n != "" {
+			return n
+		}
 	}
 	return cc
 }
@@ -238,4 +248,6 @@ var isoNames = map[string]string{
 	"CZ": "Czechia", "RO": "Romania", "HU": "Hungary", "BG": "Bulgaria", "GR": "Greece", "PT": "Portugal",
 	"KZ": "Kazakhstan", "UZ": "Uzbekistan", "PH": "Philippines", "CO": "Colombia", "CL": "Chile", "PE": "Peru",
 	"VE": "Venezuela", "KE": "Kenya", "ET": "Ethiopia", "MA": "Morocco", "DZ": "Algeria", "TN": "Tunisia",
+	"CD": "Democratic Republic of the Congo", "CG": "Republic of the Congo", "MM": "Myanmar",
+	"CI": "Ivory Coast", "LA": "Laos", "SY": "Syria", "MD": "Moldova", "MK": "North Macedonia",
 }

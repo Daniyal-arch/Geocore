@@ -206,6 +206,15 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [251, 191, 36],
     label: "Satellites",
   },
+  reentries: {
+    group: "space",
+    categoryProp: "status",
+    defaultOn: true,
+    icon: "meteor",
+    size: 28,
+    color: [251, 146, 60],
+    label: "Re-entries (Space-Track)",
+  },
   rocket_launches: {
     group: "space",
     icon: "rocket",
@@ -340,6 +349,16 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [226, 232, 240],
     label: "Headlines",
   },
+  macro: {
+    group: "economy",
+    gauges: true,
+    desk: "Macro",
+    defaultOn: true,
+    icon: "chart",
+    size: 20,
+    color: [134, 239, 172],
+    label: "US macro (FRED)",
+  },
   markets: {
     group: "economy",
     gauges: true,
@@ -359,6 +378,24 @@ export const SYMBOLS: Record<string, Symbol> = {
     size: 20,
     color: [253, 224, 71],
     label: "Geopolitical odds (Polymarket)",
+  },
+  malware_c2: {
+    group: "cyber",
+    categoryProp: "threat",
+    dense: true,
+    icon: "bug",
+    size: 16,
+    color: [239, 68, 68],
+    label: "Malware C2 servers (ThreatFox)",
+  },
+  ransomware: {
+    group: "cyber",
+    categoryProp: "country",
+    defaultOn: true,
+    icon: "lock",
+    size: 24,
+    color: [248, 113, 113],
+    label: "Ransomware victims (7 days)",
   },
   bgp_hijacks: {
     group: "cyber",
@@ -649,6 +686,14 @@ export function sizeFor(source: string, p: Point, base: number): number {
   if (source === "news_events") {
     const m = Number(p.props?.mentions ?? 1);
     return Math.max(12, Math.min(30, base * (0.7 + Math.log10(m) * 0.5)));
+  }
+  if (source === "ransomware") {
+    const n = Number(p.props?.victims_7d ?? 1);
+    return Math.max(14, Math.min(34, base * (0.7 + Math.log10(n) * 0.6)));
+  }
+  if (source === "malware_c2") {
+    const n = Number(p.props?.servers ?? 1);
+    return Math.max(10, Math.min(26, base * (0.7 + Math.log10(n) * 0.6)));
   }
   if (source === "tor_exits" || source === "rogue_netblocks") {
     const n = Number(p.props?.count ?? p.props?.netblocks ?? 1);
@@ -1059,6 +1104,24 @@ export function rangeFor(source: string, p: Point): number {
     case "bgp_hijacks":
       // A day's worth, already filtered by confidence. Small, and current.
       return RANGE.ALWAYS;
+
+    case "reentries":
+      // Two dozen objects at most, each one a thing coming down. All visible.
+      return RANGE.ALWAYS;
+
+    case "malware_c2": {
+      const n = Number(p.props?.servers ?? 0);
+      if (n >= 4) return RANGE.ALWAYS;
+      if (n >= 2) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
+
+    case "ransomware": {
+      const n = Number(p.props?.victims_7d ?? 0);
+      if (n >= 5) return RANGE.ALWAYS;
+      if (n >= 2) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
 
     case "traffic_cameras":
       // Five hundred cameras on one island are a texture from orbit and a

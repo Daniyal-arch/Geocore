@@ -26,3 +26,7 @@ web/dist/
 
 # runtime logs
 *.log
+
+# any .env variant — backups included; a key file must never be committable
+.env.*
+!.env.example

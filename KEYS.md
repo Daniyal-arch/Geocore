@@ -26,6 +26,13 @@ Updated 2026-09-06.
 | `TOMTOM_API_KEY` | Street traffic | held, not yet wired |
 | `ACLED_USERNAME`/`_PASSWORD` | Armed conflict events | **blocked upstream** — see below |
 | `CLOUDFLARE_API_TOKEN` | `internet_outages` — shutdowns, cable cuts, traffic drops, with each country's 7-day traffic curve | **live**. Token template *Read Cloudflare Radar data*, nothing more |
+| `SPACETRACK_USER` / `_PASS` | `reentries` — predicted re-entries with impact point and window (TIP) | **live**. Login, not a key; 3 requests per half hour against a 300/h limit. Bulk catalogue is NOT redistributed, per their agreement |
+| `THREATFOX_AUTH_KEY` | `malware_c2` — botnet C2 servers, geolocated, with malware families | **live**. Same key serves URLhaus and MalwareBazaar, not yet wired |
+| `RANSOMWARE_LIVE_API_KEY` | `ransomware` — victims by country, 7 days, with groups and sectors | **live** (PRO tier, free) |
+| `FRED_API_KEY` | `macro` — five US series on the desk: DGS10, T10Y2Y, FEDFUNDS, DCOILWTICO, DTWEXBGS | **live**. Exactly the series named in the key request |
+| `N2YO_API_KEY` | satellite passes and metadata | **held, not wired** — everything it serves already comes from CelesTrak and Space-Track; no reason to spend its quota duplicating a layer |
+| `APRS_FI_API_KEY` | APRS positions | **held, not wired** — their API answers one callsign at a time and forbids bulk pulls; a global APRS layer needs the raw APRS-IS network instead |
+| `REDDIT_*` | r/worldnews for the headlines strip | **held, blocked** — app creation waits on Reddit's API registration ticket |
 
 > **All three arrived through a chat transcript and should be rotated.** The
 > Global Fishing Watch token's payload also names the `Taiyo` application — the same one whose
