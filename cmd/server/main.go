@@ -106,6 +106,7 @@ func main() {
 	reg.Add(feed.NewNeptun())                                    // Ukraine air-raid alerts, 2 min (Neptun)
 	reg.Add(feed.NewWHO())                                       // disease outbreaks, 1 h (WHO DON)
 	reg.Add(feed.NewUNHCR())                                     // displaced people, 24 h (UNHCR, five-year series)
+	reg.Add(feed.NewBuoys())                                     // sea conditions, 30 min (NOAA NDBC, 48 h wave series)
 	reg.Add(feed.NewTraffic(os.Getenv("TOMTOM_API_KEY")))        // traffic, on demand only
 
 	// The API advertises each feed's cadence so clients can stop re-fetching a

@@ -144,6 +144,15 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [196, 181, 253],
     label: "Encounters at sea",
   },
+  buoys: {
+    group: "sea",
+    categoryProp: "sea_state",
+    dense: true,
+    icon: "waves",
+    size: 18,
+    color: [56, 189, 248],
+    label: "Sea conditions (buoys)",
+  },
   ais_vessels: {
     group: "sea",
     categoryProp: "ship_type",
@@ -940,6 +949,19 @@ export function rangeFor(source: string, p: Point): number {
       if (t >= 30e6) return RANGE.ALWAYS;
       if (t >= 5e6) return RANGE.CONTINENTAL;
       if (t >= 1e6) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "buoys": {
+      /**
+       * Wave height. A four-metre sea is worth seeing from orbit; a calm
+       * coastal station reporting wind only is worth seeing when you are
+       * looking at that coast.
+       */
+      const h = Number(p.props?.wave_height_m ?? 0);
+      if (h >= 4 || p.props?.gale === true) return RANGE.ALWAYS;
+      if (h >= 2.5) return RANGE.CONTINENTAL;
+      if (h >= 1.25) return RANGE.REGIONAL;
       return RANGE.LOCAL;
     }
 
