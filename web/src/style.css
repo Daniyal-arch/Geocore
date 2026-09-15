@@ -328,8 +328,35 @@ html, body {
 }
 .trow span { color: var(--muted); text-transform: capitalize; }
 
-/* The gauge strip under an Economy row. */
-.gstrip { padding: 2px 6px 6px 30px; }
+/* THE DESK — headlines, markets, odds — beside the map, on the right. */
+#desk {
+  position: absolute; top: 56px; right: 14px; z-index: 10;
+  /* Shorter than the layer panel so the map attribution at bottom right stays clear. */
+  width: 300px; max-height: calc(100vh - 130px);
+  display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 3px;
+  backdrop-filter: blur(14px); box-shadow: 0 12px 40px rgba(0,0,0,.5);
+  overflow: hidden;
+}
+#desk[hidden] { display: none; }
+.desktabs { display: flex; border-bottom: 1px solid var(--line); }
+.desktab {
+  flex: 1; appearance: none; -webkit-appearance: none;
+  background: transparent; border: 0; border-bottom: 2px solid transparent;
+  padding: 9px 6px 7px; cursor: pointer; color: var(--muted);
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: .12em; text-transform: uppercase;
+  display: flex; align-items: baseline; justify-content: center; gap: 6px;
+}
+.desktab:hover { color: var(--fg); }
+.desktab.on { color: var(--accent); border-bottom-color: var(--accent); }
+.deskn { font-size: 9px; opacity: .7; }
+.deskbody { overflow-y: auto; overscroll-behavior: contain; flex: 1 1 auto; min-height: 0; }
+.deskbody::-webkit-scrollbar { width: 8px; }
+.deskbody::-webkit-scrollbar-thumb { background: rgba(120,150,165,.35); border-radius: 4px; }
+.gnote { font-family: var(--mono); font-size: 9.5px; color: var(--muted); line-height: 1.4; padding: 6px 2px 8px; border-bottom: 1px solid rgba(255,255,255,.06); margin-bottom: 4px; }
+
+/* The gauge strip: one row per gauge. On the desk today; was under a layer row. */
+.gstrip { padding: 6px 12px 10px; }
 .gempty { font-family: var(--mono); font-size: 10px; color: var(--muted); }
 .grow { display: block; padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,.05); color: inherit; text-decoration: none; }
 .grow:last-child { border-bottom: 0; }

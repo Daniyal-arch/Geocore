@@ -60,11 +60,13 @@ export interface Symbol {
   /** Which heading of the layer panel this belongs under. */
   group: Group;
   /**
-   * The layer is GAUGES, not marks: values with no place, drawn as a strip
-   * in the panel and never on the globe. Its feed returns no points; its
-   * elements carry the gauges.
+   * The source is GAUGES, not marks: values with no place, read on the desk
+   * beside the map and never drawn on the globe or listed as a layer. Its
+   * feed returns no points; its elements carry the gauges.
    */
   gauges?: boolean;
+  /** Tab name on the desk, for gauge sources. */
+  desk?: string;
   /**
    * Shown when the page loads.
    *
@@ -331,6 +333,7 @@ export const SYMBOLS: Record<string, Symbol> = {
   headlines: {
     group: "news",
     gauges: true,
+    desk: "Headlines",
     defaultOn: true,
     icon: "newspaper",
     size: 20,
@@ -340,6 +343,7 @@ export const SYMBOLS: Record<string, Symbol> = {
   markets: {
     group: "economy",
     gauges: true,
+    desk: "Markets",
     defaultOn: true,
     icon: "chart",
     size: 20,
@@ -349,6 +353,7 @@ export const SYMBOLS: Record<string, Symbol> = {
   prediction_markets: {
     group: "economy",
     gauges: true,
+    desk: "Odds",
     defaultOn: true,
     icon: "chart",
     size: 20,

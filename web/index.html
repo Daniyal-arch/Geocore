@@ -19,6 +19,7 @@
     <div class="ctrls">
       <button id="base" class="ctrl" type="button">satellite</button>
       <button id="spin" class="ctrl" type="button" aria-pressed="true">spin</button>
+      <button id="deskbtn" class="ctrl" type="button" aria-pressed="true">desk</button>
     </div>
     <div id="status" class="status">connecting…</div>
   </header>
@@ -27,6 +28,13 @@
     <div class="phead">Layers</div>
     <div id="legend"></div>
     <div class="pfoot">click to toggle</div>
+  </aside>
+
+  <!-- THE DESK: what is read beside the map, not drawn on it. Headlines, the
+       markets, the odds. Tabs come from the gauge sources the server publishes. -->
+  <aside id="desk">
+    <div id="desktabs" class="desktabs"></div>
+    <div id="deskbody" class="deskbody"></div>
   </aside>
 
   <div id="tooltip"></div>

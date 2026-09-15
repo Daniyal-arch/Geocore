@@ -200,7 +200,11 @@ function renderLegend() {
   // with nothing under it is not drawn, so the panel grows a section the
   // moment the first source of a new kind is registered and never before.
   for (const g of GROUPS) {
-    const members = state.sources.filter((src) => (SYMBOLS[src] ?? DEFAULT_SYMBOL).group === g.id);
+    // Gauge sources are read on the desk, not toggled here. A heading whose
+    // only members are gauges — Economy, today — is not drawn at all.
+    const members = state.sources.filter(
+      (src) => (SYMBOLS[src] ?? DEFAULT_SYMBOL).group === g.id && !isGaugeSource(src),
+    );
     if (!members.length) continue;
 
     const onCount = members.filter((src) => state.visible.has(src)).length;
@@ -246,6 +250,7 @@ function renderLegend() {
     for (const source of members) legendEl.appendChild(layerRow(source));
   }
   renderOverlays();
+  renderDesk();
 }
 
 /** One layer's row — the toggle, its count, and the disclosure for its panel. */
@@ -318,16 +323,79 @@ function layerRow(source: string): HTMLElement {
     row.appendChild(more);
 
     frag.appendChild(row);
-    // A gauge layer's content IS its panel: switched on, the strip shows
-    // under the row; there is nothing on the globe to toggle.
-    if (isGaugeSource(source)) {
-      if (on) frag.appendChild(gaugeStrip(source));
-    } else if (state.expanded === source) {
-      frag.appendChild(layerPanel(source));
-    }
+    if (state.expanded === source) frag.appendChild(layerPanel(source));
   }
   return frag;
 }
+
+/* ---------------------------------------------------------------- desk */
+
+/**
+ * THE DESK. Headlines, the markets, the odds: read beside the map, never drawn
+ * on it. They were rows in the layer panel first, and that was wrong — the
+ * panel is "what is on the globe", and a stock index is not on the globe.
+ *
+ * One tab per gauge source the server publishes, so a new strip appears as a
+ * tab with no client change. The open tab and the panel's open/closed state
+ * are remembered per browser.
+ */
+const deskEl = document.getElementById("desk")!;
+const deskTabsEl = document.getElementById("desktabs")!;
+const deskBodyEl = document.getElementById("deskbody")!;
+const deskBtn = document.getElementById("deskbtn") as HTMLButtonElement;
+
+function deskPref(): { open: boolean; tab: string } {
+  try {
+    const raw = localStorage.getItem("geocore.desk");
+    if (raw) return JSON.parse(raw);
+  } catch {
+    /* start with defaults */
+  }
+  return { open: window.innerWidth > 1100, tab: "" };
+}
+const desk = deskPref();
+
+function saveDesk() {
+  try {
+    localStorage.setItem("geocore.desk", JSON.stringify(desk));
+  } catch {
+    /* fine */
+  }
+}
+
+function renderDesk() {
+  const tabs = state.sources.filter(isGaugeSource);
+  deskEl.hidden = !desk.open || tabs.length === 0;
+  deskBtn.setAttribute("aria-pressed", String(desk.open));
+  deskBtn.classList.toggle("off", !desk.open);
+  if (deskEl.hidden) return;
+
+  if (!tabs.includes(desk.tab)) desk.tab = tabs[0];
+
+  deskTabsEl.innerHTML = "";
+  for (const src of tabs) {
+    const sym = SYMBOLS[src] ?? DEFAULT_SYMBOL;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `desktab${src === desk.tab ? " on" : ""}`;
+    const n = state.gauges.get(src)?.length ?? 0;
+    b.innerHTML = `${esc(sym.desk ?? sym.label)}<span class="deskn">${n || ""}</span>`;
+    b.onclick = () => {
+      desk.tab = src;
+      saveDesk();
+      renderDesk();
+    };
+    deskTabsEl.appendChild(b);
+  }
+  deskBodyEl.innerHTML = "";
+  deskBodyEl.appendChild(gaugeStrip(desk.tab));
+}
+
+deskBtn.onclick = () => {
+  desk.open = !desk.open;
+  saveDesk();
+  renderDesk();
+};
 
 /**
  * The strip: one line per gauge — label, value, change — and the week as
@@ -339,6 +407,12 @@ function gaugeStrip(source: string): HTMLElement {
   const box = document.createElement("div");
   box.className = "gstrip";
   const gauges = state.gauges.get(source) ?? [];
+  if (source === "prediction_markets") {
+    const h = document.createElement("div");
+    h.className = "gnote";
+    h.textContent = "Polymarket, geopolitics — the crowd's current estimate, not a forecast. Change is in points over the previous day.";
+    box.appendChild(h);
+  }
   if (!gauges.length) {
     box.innerHTML = `<div class="gempty">loading…</div>`;
     return box;
@@ -792,7 +866,9 @@ function renderStats() {
     shown < total
       ? `${shown.toLocaleString()} of ${total.toLocaleString()} shown`
       : `${total.toLocaleString()} points`;
-  statsEl.textContent = `${drawn} · ${state.visible.size}/${state.sources.length} layers`;
+  const layers = state.sources.filter((s) => !isGaugeSource(s));
+  const on = layers.filter((s) => state.visible.has(s)).length;
+  statsEl.textContent = `${drawn} · ${on}/${layers.length} layers`;
 }
 
 // The count changes as you fly, not only when data arrives.
@@ -1038,7 +1114,7 @@ async function refresh() {
       state.gaugesAt.set(src, Date.now());
       try {
         state.gauges.set(src, await getElements<Gauge[]>(src));
-        renderLegend();
+        renderDesk();
       } catch (err) {
         console.warn(`[gauges] ${src} fetch failed`, err);
       }
