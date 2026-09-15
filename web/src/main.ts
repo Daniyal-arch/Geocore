@@ -351,6 +351,14 @@ function gaugeStrip(source: string): HTMLElement {
       (row as HTMLAnchorElement).target = "_blank";
       (row as HTMLAnchorElement).rel = "noopener";
     }
+    // A HEADLINE has no value: title, desk, and how old it is.
+    if (g.unit === "headline") {
+      row.className = "grow ghead";
+      row.innerHTML = `<div class="gtitle">${esc(g.label)}</div>
+        <div class="gmeta">${esc(g.note ?? "")} · ${esc(ageOf(g.time))}</div>`;
+      box.appendChild(row);
+      continue;
+    }
     const isOdds = (g.unit ?? "").includes("odds");
     const val = isOdds ? `${g.value.toFixed(g.value < 10 ? 1 : 0)}%` : fmtValue(g.value, g.unit);
     let change = "";
@@ -375,6 +383,13 @@ function gaugeStrip(source: string): HTMLElement {
     box.appendChild(row);
   }
   return box;
+}
+
+function ageOf(iso: string): string {
+  const mins = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  if (mins < 60) return `${mins} min ago`;
+  const h = Math.round(mins / 60);
+  return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 }
 
 function fmtValue(v: number, unit?: string): string {

@@ -109,6 +109,10 @@ func main() {
 	reg.Add(feed.NewMarkets())    // indices, oil, gold, dollar, yields, BTC — 15 min
 	reg.Add(feed.NewPolymarket()) // geopolitical odds, 15 min
 
+	// --- news ------------------------------------------------------------------
+	reg.Add(feed.NewGDELT())     // machine-coded conflict events from news, 15 min (six-hour window)
+	reg.Add(feed.NewHeadlines()) // six world desks, as a strip — 10 min
+
 	reg.Add(feed.NewAurora()) // aurora forecast, 5 min (NOAA SWPC OVATION)
 	// The PeeringDB key is optional — without it the feed runs anonymously on a
 	// tighter quota. See NewDatacenters.

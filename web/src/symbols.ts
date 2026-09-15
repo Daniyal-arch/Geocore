@@ -302,6 +302,24 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [251, 191, 36],
     label: "Displaced people",
   },
+  news_events: {
+    group: "news",
+    categoryProp: "kind",
+    defaultOn: true,
+    icon: "newspaper",
+    size: 20,
+    color: [226, 232, 240],
+    label: "News events (GDELT, machine-coded)",
+  },
+  headlines: {
+    group: "news",
+    gauges: true,
+    defaultOn: true,
+    icon: "newspaper",
+    size: 20,
+    color: [226, 232, 240],
+    label: "Headlines",
+  },
   markets: {
     group: "economy",
     gauges: true,
@@ -605,6 +623,10 @@ export function sizeFor(source: string, p: Point, base: number): number {
     if (t == null || t <= 0) return Math.max(10, base * 0.5);
     const mt = t / 1e6;
     return Math.max(12, Math.min(40, base * (0.7 + Math.log10(Math.max(1, mt)) * 0.55)));
+  }
+  if (source === "news_events") {
+    const m = Number(p.props?.mentions ?? 1);
+    return Math.max(12, Math.min(30, base * (0.7 + Math.log10(m) * 0.5)));
   }
   if (source === "tor_exits" || source === "rogue_netblocks") {
     const n = Number(p.props?.count ?? p.props?.netblocks ?? 1);
@@ -1015,6 +1037,19 @@ export function rangeFor(source: string, p: Point): number {
     case "bgp_hijacks":
       // A day's worth, already filtered by confidence. Small, and current.
       return RANGE.ALWAYS;
+
+    case "news_events": {
+      /**
+       * Mentions across outlets, and whether anyone was hurt. Material
+       * conflict with wide coverage is worth seeing from orbit; a single
+       * outlet's coding of a verbal spat is worth seeing when you are there.
+       */
+      const m = Number(p.props?.mentions ?? 0);
+      const material = String(p.props?.class ?? "") === "material conflict";
+      if (material && m >= 20) return RANGE.ALWAYS;
+      if (m >= 10) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
 
     case "tor_exits":
     case "rogue_netblocks": {

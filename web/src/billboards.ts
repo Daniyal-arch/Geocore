@@ -37,6 +37,7 @@ import shieldAlertSvg from "./icons/shield-alert.svg?raw";
 import routeSvg from "./icons/route.svg?raw";
 import eyeOffSvg from "./icons/eye-off.svg?raw";
 import chartSvg from "./icons/chart.svg?raw";
+import newspaperSvg from "./icons/newspaper.svg?raw";
 import cableSvg from "./icons/cable.svg?raw";
 import zapSvg from "./icons/zap.svg?raw";
 import towerSvg from "./icons/tower-control.svg?raw";
@@ -73,6 +74,7 @@ const SVGS: Record<string, string> = {
   route: routeSvg,
   "eye-off": eyeOffSvg,
   chart: chartSvg,
+  newspaper: newspaperSvg,
   cable: cableSvg,
   zap: zapSvg,
   "tower-control": towerSvg,
