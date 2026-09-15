@@ -137,6 +137,39 @@ html, body {
 #legend::-webkit-scrollbar-thumb:hover { background: rgba(120, 150, 165, .6); }
 #legend::-webkit-scrollbar-track { background: transparent; }
 
+/* Category headings in the layer panel. */
+.lgroup {
+  display: flex; align-items: center; gap: 4px;
+  margin: 8px 0 2px; padding: 0 2px;
+}
+.lgroup:first-child { margin-top: 2px; }
+.lgtoggle {
+  flex: 1; display: flex; align-items: center; gap: 7px;
+  appearance: none; -webkit-appearance: none;
+  background: transparent; border: 0; padding: 4px 2px; cursor: pointer;
+  color: var(--fg); font: inherit; text-align: left;
+}
+.lgtoggle:hover .lgname { color: var(--accent); }
+.lgcaret { width: 10px; color: var(--muted); font-size: 10px; }
+.lgname {
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--muted);
+}
+.lgcount {
+  margin-left: auto; font-family: var(--mono); font-size: 9.5px;
+  color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.lgall {
+  appearance: none; -webkit-appearance: none;
+  background: transparent; border: 1px solid rgba(255,255,255,.14);
+  border-radius: 2px; padding: 1px 6px; cursor: pointer;
+  font-family: var(--mono); font-size: 9px; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--muted);
+}
+.lgall:hover { color: var(--fg); border-color: rgba(255,255,255,.35); }
+.lgroup.folded { opacity: .75; }
+.lrowwrap { display: contents; }
+
 .legend-row {
   display: flex; align-items: center; gap: 9px; width: 100%;
   padding: 7px 12px; border: 0; background: transparent;

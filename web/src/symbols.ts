@@ -16,7 +16,42 @@ import type { Point } from "./api";
  * enormous at city zoom. Constant screen size is how FlightRadar24 behaves.
  */
 
+/**
+ * THE CATEGORIES, in the order the panel shows them.
+ *
+ * Twenty-seven layers in one flat list is already a wall; the target is far
+ * more, across air, sea, space, hazards, conflict, infrastructure, cyber,
+ * economy and news. A viewer asking "what is happening at sea" should open one
+ * heading, not scan for the vessel icon among forty rows. Every symbol names
+ * its group; a group with no layers is simply not drawn, so adding the first
+ * cyber source adds the heading with it.
+ */
+export type Group =
+  | "air"
+  | "sea"
+  | "space"
+  | "hazards"
+  | "conflict"
+  | "infrastructure"
+  | "cyber"
+  | "economy"
+  | "news";
+
+export const GROUPS: Array<{ id: Group; label: string }> = [
+  { id: "hazards", label: "Hazards & weather" },
+  { id: "conflict", label: "Conflict & security" },
+  { id: "air", label: "Air" },
+  { id: "sea", label: "Sea" },
+  { id: "space", label: "Space" },
+  { id: "infrastructure", label: "Infrastructure" },
+  { id: "cyber", label: "Cyber" },
+  { id: "economy", label: "Economy" },
+  { id: "news", label: "News & social" },
+];
+
 export interface Symbol {
+  /** Which heading of the layer panel this belongs under. */
+  group: Group;
   /**
    * Shown when the page loads.
    *
@@ -61,6 +96,7 @@ export interface Symbol {
 
 export const SYMBOLS: Record<string, Symbol> = {
   adsb_civil: {
+    group: "air",
     categoryProp: "origin_country",
     defaultOn: true,
     icon: "plane",
@@ -73,6 +109,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Aircraft (civil)",
   },
   adsb_military: {
+    group: "air",
     defaultOn: true,
     icon: "plane",
     size: 26,
@@ -81,6 +118,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     rotates: true,
   },
   gfw_ais_gaps: {
+    group: "sea",
     categoryProp: "flag",
     defaultOn: true,
     // A vessel that stopped transmitting. A warning triangle said "something is
@@ -94,6 +132,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Vessels gone dark",
   },
   gfw_encounters: {
+    group: "sea",
     categoryProp: "encounter_type",
     defaultOn: true,
     // Two vessels meeting. A dot cannot say "two of something came together";
@@ -104,6 +143,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Encounters at sea",
   },
   ais_vessels: {
+    group: "sea",
     categoryProp: "ship_type",
     defaultOn: true,
     // NOT dense any more. Ten thousand identical dots is a scatter plot of
@@ -117,6 +157,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Vessels (AIS)",
   },
   satellites: {
+    group: "space",
     categoryProp: "constellation",
     defaultOn: true,
     // NOT dense. These were points, because a satellite icon was ruinous at
@@ -134,12 +175,14 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Satellites",
   },
   rocket_launches: {
+    group: "space",
     icon: "rocket",
     size: 26,
     color: [167, 139, 250],
     label: "Launch pads",
   },
   tropical_cyclones: {
+    group: "hazards",
     defaultOn: true,
     icon: "tornado",
     size: 38,
@@ -147,6 +190,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Cyclones",
   },
   aurora: {
+    group: "space",
     defaultOn: true,
     categoryProp: "hemisphere",
     dense: true,
@@ -157,6 +201,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Aurora forecast",
   },
   datacenters: {
+    group: "infrastructure",
     categoryProp: "country",
     dense: true,
     icon: "circle-dot",
@@ -165,6 +210,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Datacenters",
   },
   dams: {
+    group: "infrastructure",
     categoryProp: "country",
     dense: true,
     icon: "droplets",
@@ -173,6 +219,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Dams",
   },
   emissions: {
+    group: "infrastructure",
     categoryProp: "sector",
     icon: "factory",
     size: 22,
@@ -181,6 +228,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Emissions",
   },
   internet_outages: {
+    group: "infrastructure",
     categoryProp: "cause",
     defaultOn: true,
     icon: "wifi-off",
@@ -189,6 +237,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Internet outages",
   },
   eu_weather_alerts: {
+    group: "hazards",
     categoryProp: "level",
     defaultOn: true,
     icon: "cloud-lightning",
@@ -197,6 +246,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "EU weather alerts",
   },
   ucdp_conflict: {
+    group: "conflict",
     categoryProp: "violence",
     defaultOn: true,
     icon: "triangle-alert",
@@ -205,12 +255,14 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Armed conflict",
   },
   traffic: {
+    group: "infrastructure",
     icon: "cloud-lightning",
     size: 20,
     color: [251, 146, 60],
     label: "Traffic (on demand)",
   },
   gdacs_disasters: {
+    group: "hazards",
     categoryProp: "alert_level",
     defaultOn: true,
     icon: "triangle-alert",
@@ -219,6 +271,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Disasters",
   },
   nws_alerts: {
+    group: "hazards",
     categoryProp: "severity",
     defaultOn: true,
     icon: "cloud-lightning",
@@ -227,6 +280,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "US weather alerts",
   },
   usgs_quakes: {
+    group: "hazards",
     defaultOn: true,
     icon: "circle-dot",
     size: 22,
@@ -234,6 +288,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Earthquakes",
   },
   emsc_quakes: {
+    group: "hazards",
     defaultOn: true,
     icon: "circle-dot",
     size: 22,
@@ -244,6 +299,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Earthquakes (EMSC)",
   },
   gvp_volcanoes: {
+    group: "hazards",
     dense: true,
     icon: "mountain",
     size: 24,
@@ -251,6 +307,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Volcanoes",
   },
   firms_fires: {
+    group: "hazards",
     categoryProp: "confidence",
     defaultOn: true,
     dense: true,
@@ -263,6 +320,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Active fires (global)",
   },
   nifc_wildfires: {
+    group: "hazards",
     categoryProp: "kind",
     defaultOn: true,
     icon: "flame",
@@ -271,6 +329,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Wildfires (US)",
   },
   usgs_volcano_alerts: {
+    group: "hazards",
     defaultOn: true,
     icon: "mountain",
     size: 30,
@@ -278,6 +337,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Volcano alerts",
   },
   submarine_cables: {
+    group: "infrastructure",
     dense: true,
     icon: "cable",
     size: 20,
@@ -285,6 +345,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Submarine cables",
   },
   power_plants: {
+    group: "infrastructure",
     categoryProp: "fuel",
     dense: true,
     icon: "zap",
@@ -293,6 +354,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Power plants",
   },
   airports: {
+    group: "infrastructure",
     dense: true,
     icon: "tower-control",
     size: 18,
@@ -300,6 +362,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     label: "Airports",
   },
   nasa_eonet: {
+    group: "hazards",
     categoryProp: "category",
     defaultOn: true,
     icon: "flame",
@@ -310,6 +373,7 @@ export const SYMBOLS: Record<string, Symbol> = {
 };
 
 export const DEFAULT_SYMBOL: Symbol = {
+  group: "hazards",
   icon: "circle-dot",
   size: 20,
   color: [148, 163, 184],

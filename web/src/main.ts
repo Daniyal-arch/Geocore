@@ -19,6 +19,7 @@ import {
 import {
   SYMBOLS,
   DEFAULT_SYMBOL,
+  GROUPS,
   symbolFor,
   setLayerStyle,
   getLayerStyle,
@@ -58,6 +59,8 @@ const state = {
   detail: null as string | null,
   /** Which layer's options panel is open. */
   expanded: null as string | null,
+  /** Category headings the viewer has folded. Remembered per browser. */
+  collapsed: loadCollapsed(),
   /** Bumped per source when its styling changes, to force a rebuild. */
   styleRev: new Map<string, number>(),
   /** Orbital elements, refreshed on the feed's own long interval. */
@@ -161,9 +164,88 @@ function iconChip(source: string): HTMLCanvasElement {
   return chip;
 }
 
+/**
+ * Which headings are folded, from localStorage. A fold is a per-viewer
+ * convenience; losing it on a cleared browser costs nothing.
+ */
+function loadCollapsed(): Set<string> {
+  try {
+    const raw = localStorage.getItem("geocore.collapsed");
+    if (raw) return new Set(JSON.parse(raw) as string[]);
+  } catch {
+    /* private mode, blocked storage — start expanded */
+  }
+  return new Set();
+}
+
+function saveCollapsed() {
+  try {
+    localStorage.setItem("geocore.collapsed", JSON.stringify([...state.collapsed]));
+  } catch {
+    /* same */
+  }
+}
+
 function renderLegend() {
   legendEl.innerHTML = "";
-  for (const source of state.sources) {
+
+  // LAYERS UNDER CATEGORY HEADINGS, in the order GROUPS declares. A heading
+  // with nothing under it is not drawn, so the panel grows a section the
+  // moment the first source of a new kind is registered and never before.
+  for (const g of GROUPS) {
+    const members = state.sources.filter((src) => (SYMBOLS[src] ?? DEFAULT_SYMBOL).group === g.id);
+    if (!members.length) continue;
+
+    const onCount = members.filter((src) => state.visible.has(src)).length;
+    const folded = state.collapsed.has(g.id);
+
+    const head = document.createElement("div");
+    head.className = `lgroup${folded ? " folded" : ""}`;
+
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "lgtoggle";
+    toggle.setAttribute("aria-expanded", String(!folded));
+    toggle.innerHTML = `<span class="lgcaret">${folded ? "▸" : "▾"}</span><span class="lgname">${esc(g.label)}</span><span class="lgcount">${onCount}/${members.length}</span>`;
+    toggle.onclick = () => {
+      folded ? state.collapsed.delete(g.id) : state.collapsed.add(g.id);
+      saveCollapsed();
+      renderLegend();
+    };
+    head.appendChild(toggle);
+
+    // Whole-group switches. Turning "Hazards" on is one click, not eleven.
+    const all = document.createElement("button");
+    all.type = "button";
+    all.className = "lgall";
+    all.textContent = onCount === members.length ? "none" : "all";
+    all.title = onCount === members.length ? `Hide every ${g.label} layer` : `Show every ${g.label} layer`;
+    all.onclick = (e) => {
+      e.stopPropagation();
+      if (onCount === members.length) {
+        for (const src of members) {
+          state.visible.delete(src);
+          if (state.detail === src) setDetail(null);
+        }
+      } else {
+        for (const src of members) state.visible.add(src);
+      }
+      render();
+    };
+    head.appendChild(all);
+    legendEl.appendChild(head);
+
+    if (folded) continue;
+    for (const source of members) legendEl.appendChild(layerRow(source));
+  }
+  renderOverlays();
+}
+
+/** One layer's row — the toggle, its count, and the disclosure for its panel. */
+function layerRow(source: string): HTMLElement {
+  const frag = document.createElement("div");
+  frag.className = "lrowwrap";
+  {
     const sym = SYMBOLS[source] ?? DEFAULT_SYMBOL;
     // Satellites are counted from their ORBITS: they never enter state.data,
     // because positions are computed in the browser rather than fetched.
@@ -226,13 +308,18 @@ function renderLegend() {
     };
     row.appendChild(more);
 
-    legendEl.appendChild(row);
-    if (state.expanded === source) legendEl.appendChild(layerPanel(source));
+    frag.appendChild(row);
+    if (state.expanded === source) frag.appendChild(layerPanel(source));
   }
+  return frag;
+}
 
-  // Raster layers last, under a divider. They behave differently enough from
-  // feeds — no count, no markers, whole-planet imagery — that mixing them into
-  // the same run would misrepresent both.
+/**
+ * Raster layers last, under a divider. They behave differently enough from
+ * feeds — no count, no markers, whole-planet imagery — that mixing them into
+ * the same run would misrepresent both.
+ */
+function renderOverlays() {
   for (const ov of state.overlays) {
     const on = state.overlaysOn.has(ov.id);
     const row = document.createElement("button");
