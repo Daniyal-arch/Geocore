@@ -126,6 +126,7 @@ func main() {
 	reg.Add(feed.NewUNHCR())                                     // displaced people, 24 h (UNHCR, five-year series)
 	reg.Add(feed.NewBuoys())                                     // sea conditions, 30 min (NOAA NDBC, 48 h wave series)
 	reg.Add(feed.NewCameras())                                   // official traffic cameras, 5 min (LTA Singapore, Vegagerðin)
+	reg.Add(feed.NewPorts())                                     // World Port Index, embedded (NGA, public domain)
 	reg.Add(feed.NewTraffic(os.Getenv("TOMTOM_API_KEY")))        // traffic, on demand only
 
 	// The API advertises each feed's cadence so clients can stop re-fetching a

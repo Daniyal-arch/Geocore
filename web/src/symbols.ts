@@ -155,6 +155,14 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [196, 181, 253],
     label: "Encounters at sea",
   },
+  ports: {
+    group: "sea",
+    categoryProp: "size",
+    icon: "anchor",
+    size: 20,
+    color: [125, 211, 252],
+    label: "Ports (World Port Index)",
+  },
   buoys: {
     group: "sea",
     categoryProp: "sea_state",
@@ -1073,6 +1081,20 @@ export function rangeFor(source: string, p: Point): number {
       if (n >= 40) return RANGE.ALWAYS;
       if (n >= 10) return RANGE.CONTINENTAL;
       if (n >= 3) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "ports": {
+      // NGA's own size classes. The 135 large ports are the world's trade
+      // map; the 1,784 very small ones are fishing harbours, seen up close.
+      switch (String(p.props?.size ?? "")) {
+        case "large":
+          return RANGE.ALWAYS;
+        case "medium":
+          return RANGE.CONTINENTAL;
+        case "small":
+          return RANGE.REGIONAL;
+      }
       return RANGE.LOCAL;
     }
 
