@@ -80,6 +80,9 @@ func main() {
 	} else {
 		reg.Add(feed.NewADSBCivil()) // civil aircraft, 5 min (adsb.fi, tiled)
 	}
+	// Derived from the civil sweep above — reads a grid the sweep fills, and
+	// makes no requests of its own. Empty until the first sweep completes.
+	reg.Add(feed.NewGPSInterference()) // GPS jamming/spoofing, 5 min
 
 	// --- keyed sources -------------------------------------------------------
 	// Each returns nil without its credential, and Registry.Add ignores a nil

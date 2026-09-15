@@ -29,6 +29,7 @@ import snowflakeSvg from "./icons/snowflake.svg?raw";
 import windSvg from "./icons/wind.svg?raw";
 import factorySvg from "./icons/factory.svg?raw";
 import wifiOffSvg from "./icons/wifi-off.svg?raw";
+import satelliteDishSvg from "./icons/satellite-dish.svg?raw";
 import cableSvg from "./icons/cable.svg?raw";
 import zapSvg from "./icons/zap.svg?raw";
 import towerSvg from "./icons/tower-control.svg?raw";
@@ -57,6 +58,7 @@ const SVGS: Record<string, string> = {
   wind: windSvg,
   factory: factorySvg,
   "wifi-off": wifiOffSvg,
+  "satellite-dish": satelliteDishSvg,
   cable: cableSvg,
   zap: zapSvg,
   "tower-control": towerSvg,

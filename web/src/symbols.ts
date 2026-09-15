@@ -245,6 +245,15 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [250, 204, 21],
     label: "EU weather alerts",
   },
+  gps_interference: {
+    group: "conflict",
+    categoryProp: "level",
+    defaultOn: true,
+    icon: "satellite-dish",
+    size: 28,
+    color: [251, 146, 60],
+    label: "GPS interference",
+  },
   ucdp_conflict: {
     group: "conflict",
     categoryProp: "violence",
@@ -407,6 +416,15 @@ const EONET_MAP: Array<[RegExp, string, [number, number, number]]> = [
  * label — see the volcano-alert join for why name matching is a trap.
  */
 const SUBTYPES: Record<string, { prop: string; map: Record<string, Partial<Symbol>> }> = {
+  gps_interference: {
+    // gpsjam's own scale: 2–10% of aircraft degraded is elevated, above 10%
+    // is a jamming zone. Green cells are not drawn at all.
+    prop: "level",
+    map: {
+      elevated: { color: [251, 191, 36], label: "GPS interference — elevated" },
+      high: { color: [239, 68, 68], size: 34, label: "GPS interference — high" },
+    },
+  },
   eu_weather_alerts: {
     // Meteoalarm's own colours. They are the one thing every European
     // forecast viewer already knows how to read, so they are the default
@@ -889,6 +907,12 @@ export function rangeFor(source: string, p: Point): number {
       if (t >= 5e6) return RANGE.CONTINENTAL;
       if (t >= 1e6) return RANGE.REGIONAL;
       return RANGE.LOCAL;
+    }
+
+    case "gps_interference": {
+      // A jamming zone is a strategic fact; an elevated cell is worth a look
+      // once you are near it.
+      return String(p.props?.level ?? "") === "high" ? RANGE.ALWAYS : RANGE.CONTINENTAL;
     }
 
     case "internet_outages": {

@@ -125,6 +125,11 @@ type adsbFiResponse struct {
 		Squawk   string      `json:"squawk"`
 		Emerg    string      `json:"emergency"`
 		Category string      `json:"category"`
+		// Navigation Integrity Category, the aircraft's own statement of how
+		// much it trusts its GPS fix. A pointer, because absent and zero mean
+		// different things: an old transponder says nothing, a jammed one says
+		// zero. Feeds the GPS-interference grid — see gpsgrid.go.
+		NIC *int `json:"nic"`
 	} `json:"ac"`
 }
 
@@ -133,6 +138,13 @@ func (a *ADSBCivil) Fetch(ctx context.Context) ([]Point, error) {
 	// hex is the aircraft's real identity.
 	seen := make(map[string]Point, 8000)
 	var failed int
+
+	// One snapshot of fix quality per sweep, for the interference layer. Every
+	// aircraft counts, including the duplicates deduped below — a report is a
+	// report, and the same aircraft seen from two tiles is two readings of the
+	// same cell.
+	gpsInterference.begin()
+	defer gpsInterference.commit()
 
 	for _, t := range adsbFiTiles {
 		if ctx.Err() != nil {
@@ -207,6 +219,7 @@ func (a *ADSBCivil) tile(ctx context.Context, lat, lon float64) ([]Point, error)
 		if ac.Hex == "" || ac.Lat == 0 && ac.Lon == 0 {
 			continue
 		}
+		gpsInterference.add(ac.Lat, ac.Lon, ac.NIC)
 
 		var alt *float64
 		if ac.AltBaro.onGround {
