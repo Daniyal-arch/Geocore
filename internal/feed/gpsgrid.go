@@ -118,17 +118,50 @@ func (g *gpsGrid) sum() (map[[2]int]gpsCell, int) {
 }
 
 // GPSInterference is the source that publishes the grid.
-type GPSInterference struct{}
+//
+// TWO WAYS TO BE FED, depending on which civil-aircraft source is registered.
+// When adsb.fi is the civil layer, its sweep fills the grid as a side effect
+// and this source only reads — zero extra requests. When OpenSky is the civil
+// layer, nothing sweeps adsb.fi, and OpenSky's API carries no integrity
+// fields at all; so this source runs the adsb.fi sweep itself, on a slower
+// cadence, and discards the aircraft. The sweep is eighty requests over
+// ninety seconds every ten minutes, inside adsb.fi's one-per-second limit.
+type GPSInterference struct {
+	sweeper *ADSBCivil // nil when the civil layer already sweeps adsb.fi
+}
 
-func NewGPSInterference() *GPSInterference { return &GPSInterference{} }
+func NewGPSInterference(sweeper *ADSBCivil) *GPSInterference {
+	return &GPSInterference{sweeper: sweeper}
+}
 
 func (s *GPSInterference) Name() string { return "gps_interference" }
 
-// Same cadence as the sweep that feeds it. Polling faster re-reads the same
-// window.
-func (s *GPSInterference) Interval() time.Duration { return 5 * time.Minute }
+// Same cadence as the sweep that feeds it; slower when this source IS the
+// sweep, because then it is the only thing asking adsb.fi.
+func (s *GPSInterference) Interval() time.Duration {
+	if s.sweeper != nil {
+		return 10 * time.Minute
+	}
+	return 5 * time.Minute
+}
+
+// A sweep takes about ninety seconds; reading the grid takes none.
+func (s *GPSInterference) Timeout() time.Duration {
+	if s.sweeper != nil {
+		return 6 * time.Minute
+	}
+	return 30 * time.Second
+}
 
 func (s *GPSInterference) Fetch(ctx context.Context) ([]Point, error) {
+	if s.sweeper != nil {
+		// The sweep fills the grid on its way through; the aircraft it
+		// returns are the civil layer's business, not ours.
+		if _, err := s.sweeper.Fetch(ctx); err != nil {
+			return nil, fmt.Errorf("gps interference: sweep: %w", err)
+		}
+	}
+
 	cells, sweeps := gpsInterference.sum()
 	if sweeps == 0 {
 		// The civil layer has not completed a sweep yet. Not an error — the
@@ -162,7 +195,7 @@ func (s *GPSInterference) Fetch(ctx context.Context) ([]Point, error) {
 				"degraded_pct": math.Round(pct*10) / 10,
 				"degraded":     c.degraded,
 				"samples":      c.total,
-				"window_min":   sweeps * 5,
+				"window_min":   sweeps * int(s.Interval().Minutes()),
 				"cell":         "1° × 1°",
 				// Not a location of a jammer: the area where aircraft report
 				// bad fixes. The source is somewhere with line of sight to it.

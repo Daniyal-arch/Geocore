@@ -77,12 +77,15 @@ func main() {
 		log.Warn("using OpenSky for civil aircraft — its terms require WRITTEN " +
 			"PERMISSION for operational or public use; see KEYS.md")
 		reg.Add(sky)
+		// OpenSky carries no navigation-integrity fields, so the interference
+		// grid runs its own adsb.fi sweep — the only thing asking adsb.fi
+		// when OpenSky is the civil layer.
+		reg.Add(feed.NewGPSInterference(feed.NewADSBCivil())) // GPS jamming/spoofing, 10 min
 	} else {
 		reg.Add(feed.NewADSBCivil()) // civil aircraft, 5 min (adsb.fi, tiled)
+		// Reads the grid the sweep above fills; no requests of its own.
+		reg.Add(feed.NewGPSInterference(nil)) // GPS jamming/spoofing, 5 min
 	}
-	// Derived from the civil sweep above — reads a grid the sweep fills, and
-	// makes no requests of its own. Empty until the first sweep completes.
-	reg.Add(feed.NewGPSInterference()) // GPS jamming/spoofing, 5 min
 
 	// --- keyed sources -------------------------------------------------------
 	// Each returns nil without its credential, and Registry.Add ignores a nil
