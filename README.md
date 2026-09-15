@@ -1,164 +1,177 @@
 # geocore
 
-Real-time feed service in Go. Background pollers keep an in-memory store fresh; the
-HTTP API serves from memory and never calls upstream on a user request.
+**A real-time intelligence globe.** Thirty-six live sources — aircraft, ships,
+satellites, earthquakes, fires, storms, conflict, outages, emissions, markets, news —
+on one CesiumJS globe, served by a Go backend that polls upstream in the background and
+answers every request from memory.
 
-Named for what it is: the **core geo data service**. Live feeds now; the historical archive
-and analysis layer land in the same service later, which is why it is not called "livefeeds".
+Built for decisions, not decoration: every layer is a signal someone acts on, every
+mark states how precisely it is placed, and anything with a time series shows it.
+
+```
+Go 1.22+  ·  CesiumJS  ·  Vite/TypeScript  ·  36 sources  ·  ~75,000 live points  ·  no database
+```
 
 ---
 
 ## Run it
 
-Needs Go 1.22 or newer ([go.dev/dl](https://go.dev/dl/)); `go version` to check.
+Needs Go 1.22 or newer and Node 18 or newer.
 
 ```bash
-go mod tidy
-go run ./cmd/server
+cp .env.example .env         # add keys as you obtain them; a missing key just removes its layer
+go run ./cmd/server          # API on :8080, docs at /docs
+cd web && npm install && npm run dev    # globe on :5173, proxies /api to :8080
 ```
 
-Then open **http://localhost:8080/docs** — interactive API docs, generated from the code.
+Feeds poll once at start, staggered a couple of seconds apart; the globe fills over the
+first minute. Layers that need geocoding (EU weather alerts, Ukraine alerts) fill over
+the first hour and are then instant — the tables persist in `cache/`.
 
 ```bash
 curl localhost:8080/health
-curl localhost:8080/feeds
-curl localhost:8080/feeds/adsb_military
-curl 'localhost:8080/feeds/usgs_quakes/bbox?min_lon=-10&min_lat=35&max_lon=30&max_lat=60'
+curl localhost:8080/feeds                          # every source, count, cadence, last error
+curl localhost:8080/feeds/usgs_quakes
+curl localhost:8080/feeds/markets/elements         # a strip's gauges
+curl 'localhost:8080/feeds/emissions/bbox?min_lon=-10&min_lat=35&max_lon=30&max_lat=60'
 ```
-
-Feeds poll once at startup, staggered a couple of seconds apart, so the map fills in
-over roughly the first half-minute. The stagger is deliberate — firing every source at
-once made the large downloads starve the small ones into timeouts.
-
-### The globe
-
-```bash
-cd web
-npm install
-npm run dev          # http://localhost:5173, proxies /api to :8080
-```
-
-Run the Go server first, or the globe loads with no layers.
 
 ---
 
-## Docs — the FastAPI experience
+## What is on the globe
 
-`huma` generates OpenAPI 3.1 from the Go types. Nothing is hand-written, so the docs
-cannot drift from the code.
+Layers sit under ten headings in the panel. Each heading folds, and has an all/none
+switch. Defaults show what is *happening*; standing infrastructure is a click away.
 
-| FastAPI | geocore |
+| Heading | Layers |
 |---|---|
-| Pydantic `BaseModel` | a Go struct with `json:` / `doc:` tags |
-| `@app.get("/x")` | `huma.Register(api, huma.Operation{...})` |
-| `/docs` Swagger UI | `/docs` Stoplight Elements |
-| `/openapi.json` | `/openapi.json` |
-| automatic validation | automatic, from struct tags |
+| **Hazards & weather** | USGS + EMSC earthquakes · volcanoes and USGS alerts · tropical cyclones · US weather alerts · **EU weather alerts** (38 met services) · NIFC wildfires · NASA FIRMS fires · GDACS · EONET · **aurora forecast** |
+| **Conflict & security** | UCDP armed conflict · **GPS interference** (derived from ADS-B integrity) · **Ukraine air-raid alerts** |
+| **Health & humanitarian** | **WHO disease outbreaks** · **UNHCR displacement** (five-year series) |
+| **Air** | civil aircraft (OpenSky or adsb.fi) · military aircraft |
+| **Sea** | AIS vessels · vessels gone dark · encounters at sea (Global Fishing Watch) · **buoys** with 48 h wave series · **ports** (World Port Index) |
+| **Space** | 12,000 satellites propagated in the browser from orbital elements, with orbit paths · launch pads |
+| **Infrastructure** | submarine cables and landings · datacenters (PeeringDB) · power plants · dams · airports · **emissions** (Climate TRACE, five-year series) · **internet outages** (Cloudflare Radar, with each country's traffic curve) · **official traffic cameras** · traffic (TomTom, on demand) |
+| **Cyber** | **Tor exit nodes** · **Spamhaus DROP netblocks** · **BGP hijacks** |
+| **Economy** | **markets strip** (S&P, VIX, Brent, gold, DXY, 10-yr, BTC) · **geopolitical odds** (Polymarket) |
+| **News & social** | **GDELT events** at city precision · **headlines** from ten desks |
 
-huma runs **on top of** chi rather than replacing it — the router is still a plain
-`http.Handler`, so the standard-library ecosystem still applies.
+Bold entries were verified, built and pushed in the last two days; the tracker
+([FEEDS.md](FEEDS.md)) records every source, its cadence, its live count and the trap
+each one set. [KEYS_TODO.md](KEYS_TODO.md) lists what a free key would add.
 
 ---
 
-## Why this framework choice
+## Three rules the layers follow
 
-**stdlib `net/http` + `chi`** — not Gin, not Fiber, not Echo.
+**1. A coordinate is never invented.** Data arrives with a place, a name, a country, an
+IP, or nothing — and each is handled differently, and says so on the point:
 
-| Option | Verdict |
-|---|---|
-| **chi** ✅ | ~1,000 lines. Its router satisfies `http.Handler`, so every stdlib tutorial, middleware and library works unchanged. You learn Go, not a framework. |
-| Gin | Most popular, but wraps everything in its own `*gin.Context`. You end up learning Gin idioms instead of Go ones, and stdlib middleware needs adapters. |
-| Fiber | Fastest in benchmarks — because it uses `fasthttp`, **not** `net/http`. That breaks compatibility with the entire standard ecosystem. The benchmark win is irrelevant here anyway: this service is upstream-bound, not router-bound. |
-| stdlib only | Genuinely viable in Go 1.22+ (`GET /feeds/{source}` now works). chi adds middleware chaining and sub-routers for very little weight. |
+| The data carries | Where the mark goes | `precision` on the point |
+|---|---|---|
+| coordinates | there | — |
+| a region name (*Abruzzo*, *Бахмутський район*) | geocoded once against administrative boundaries only, cached forever | `region` / `province (approximate)` |
+| a country | the country's centroid | `country` |
+| an IP address | its network's city | `ip geolocation (city)` |
+| nothing (an index, odds, a headline) | **not on the globe** — a strip under the heading | — |
 
-The router is never the bottleneck. Every one of these feeds takes 100 ms–3 s upstream;
-no router costs more than microseconds. Choose for clarity, not benchmarks.
+The geocoder rejects anything that is not a boundary or an administrative place; its first
+hit for a coastal storm zone was a holiday apartment, which would otherwise have become a
+weather warning on a guesthouse.
+
+**2. A time series is a contract, not a feature.** Any point carrying `series` gets a
+period selector in its panel — pick 2022 on emissions and the globe redraws *as* 2022 —
+and the whole series as bars in the tooltip. Any gauge with one shows a week of bars in
+the strip. A point with no value for the chosen period draws small rather than borrowing
+another year's.
+
+**3. Machine-coded means labelled.** GDELT events and GPS-interference cells are
+inferred, not observed. Both say so on every point, and both are filtered hard before
+drawing: GDELT to city precision and conflict classes with several sources; GPS
+interference to cruising aircraft only, with thirty reports per cell — the first grid put
+its worst cell on Frankfurt airport, which was taxiing, not jamming.
 
 ---
 
 ## Architecture
 
 ```
-   ┌── poller goroutine (USGS, 5 min) ──┐
-   ├── poller goroutine (FIRMS, 3 h)  ──┤──▶  Store (RWMutex + map)
-   └── poller goroutine (…30 feeds)   ──┘          │
-                                                   ▼
-                                     HTTP handlers read memory
-                                          (microseconds)
+   ┌── poller goroutine (USGS, 5 min) ─────┐
+   ├── poller goroutine (GDELT, 15 min) ───┤──▶  Store (RWMutex + map)  ──▶  HTTP handlers
+   ├── poller goroutine (AIS, streamed) ───┤          in memory              read memory
+   └── poller goroutine (…36 sources) ─────┘                                (microseconds)
 ```
 
-**This is the whole latency strategy.** A user request never triggers an upstream call.
-OpenSky taking 60 s to refresh is invisible to response time.
+A user request never triggers an upstream call. One feed failing never affects another;
+a failed poll keeps the last good data. A source that fails backs off from a minute and
+doubles, never beyond its own interval; a source whose upstream sends `Retry-After` waits
+exactly that long. Heavy, slow-changing downloads are cached on disk across restarts and
+nothing is cached until it decodes — two upstreams truncate responses mid-record and call
+it 200.
 
-It also means: one feed failing never affects another, and a failed poll keeps the last
-good data rather than blanking the map — `SetErr` records the error alongside stale
-points instead of discarding them.
+The API is generated from the Go types by `huma` on top of `chi`: `/docs` is Stoplight
+Elements, `/openapi.json` is real, neither is hand-written. The router is a plain
+`http.Handler`, so the standard library still applies everywhere.
 
----
+**Satellites are the exception to "positions from the server".** 12,000 objects moving
+at 7.5 km/s would be 3.2 MB every ten seconds. Instead the server publishes orbital
+elements every six hours and the browser propagates positions itself, advancing them in
+place four times a second. Gauges use the same path: a model, not positions.
 
-## Layout
+### Layout
 
 ```
-cmd/server/main.go        wiring, signals, graceful shutdown
-internal/
-  feed/
-    feed.go               Point, Source interface, Registry
-    usgs.go               first source — copy this to add more
-    poller.go             one goroutine per source, ticker + select
-  store/store.go          concurrent-safe in-memory snapshots
-  httpapi/router.go       chi routes, CORS, JSON
+cmd/server/main.go        wiring — every source is one reg.Add line
+internal/feed/
+  feed.go                 Point, Source, the optional interfaces (Router, Elementer, BboxFetcher…)
+  poller.go               one goroutine per source; backoff; Retry-After
+  diskcache.go            cache-through with decode-before-write; Throttled errors
+  geocoder.go             names → coordinates, boundaries only, on disk
+  ipgeo.go                IPs → cities, batched, on disk
+  gauges.go               values with no place
+  <source>.go             one file per upstream, ~36 of them
+  data/                   embedded static data (World Port Index, public domain)
+internal/store            in-memory snapshots
+internal/httpapi          chi + huma routes
+web/src/
+  main.ts                 panel, groups, strips, tooltip, refresh loop
+  scene.ts                Cesium: billboards, points, polylines, orbits, occlusion
+  symbols.ts              icon, colour, group, range tier and size rule per layer
+  orbits.ts               Keplerian propagation, a port of the Go version
+  billboards.ts           Lucide icons rasterised once per icon+colour
 ```
 
-`internal/` is enforced by the compiler: nothing outside this module can import it.
+---
+
+## Adding a source
+
+1. Hit the endpoint with a real request first. Look at the actual field names — every
+   source here has set at least one trap (a nullable coordinate, a number as a string,
+   longitude first, a unit in another field).
+2. Copy the closest `internal/feed/<source>.go`. Implement `Name()`, `Interval()`,
+   `Fetch(ctx)`. Return `Source`, not `*T`, if the constructor can return nil.
+3. Register it: one line in `cmd/server/main.go`.
+4. Give it a symbol in `web/src/symbols.ts`: group, icon, colour, and a `rangeFor` tier
+   so it thins sensibly at globe view.
+5. State the precision on every point.
+
+Respect the upstream's cadence. Several of these are volunteer-run.
 
 ---
 
-## Adding a feed
+## Credentials
 
-1. Copy `internal/feed/usgs.go`.
-2. Implement three methods: `Name()`, `Interval()`, `Fetch(ctx)`.
-3. Register it in `main.go`: `reg.Add(feed.NewYourSource())`.
-
-Nothing else changes. Because `Source` is an interface and Go interfaces are implicit,
-the poller and API pick it up automatically.
-
-**Respect the upstream interval.** USGS is ~5 min, FIRMS ~3 h. Polling faster wastes
-their capacity and your quota, and gets you blocked.
+Nothing is bundled and nothing can be, in a public repo. `.env` is gitignored; read
+[KEYS.md](KEYS.md) for what is held and [KEYS_TODO.md](KEYS_TODO.md) for what to obtain,
+one key at a time. A missing key removes exactly one layer and changes nothing else.
 
 ---
 
-## Phase 1 feeds
+## Contributors
 
-**Live now — all keyless, all verified 2026-09-02:**
+- **Daniyal** — [Daniyal-arch](https://github.com/Daniyal-arch) — author and maintainer
+- **Claude** (Anthropic) — pair-built the backend, the Cesium renderer, the feed
+  sources and the tracker, in [Claude Code](https://claude.com/claude-code)
 
-| Feed | Source | Interval | Verified |
-|---|---|---|---|
-| `usgs_quakes` | USGS all-day GeoJSON | 5 min | 200, 154 KB |
-| `adsb_military` | adsb.lol `/v2/mil` | 15 s | 200, 309 aircraft |
-| `gdacs_disasters` | GDACS event list | 15 min | 200, 100 events |
-| `nasa_eonet` | EONET v3 open events | 30 min | 200, 47 KB |
-
-**Next, still keyless:** CelesTrak satellites (needs SGP4 propagation; the JSON is 4 MB
-so cache the TLE set and propagate locally) · Launch Library 2 · NOAA SWPC · NHC/JTWC
-cyclones · Smithsonian GVP volcanoes.
-
-**Needs a free key:** OpenSky (OAuth2 now mandatory) · NASA FIRMS · AISStream (WebSocket,
-a different pattern from polling) · TomTom traffic.
-
----
-
-## Ethics
-
-Adopted from `gods-eye-view`, deliberately, before any camera feed is added:
-
-> This project models **events, assets, infrastructure and systems**.
-> It does **not** support named-person search, face recognition, or tracking individuals.
-
----
-
-## Not yet done
-
-- SSE or WebSocket push (currently poll `/feeds/{source}`)
-- Persistence — restart loses the store; fine for now, needed before history
-- Rate-limit handling and backoff per source
-- Tests
+Data credits belong to the upstreams named on every layer, and are listed per source in
+[FEEDS.md](FEEDS.md). Icons are [Lucide](https://lucide.dev), ISC.

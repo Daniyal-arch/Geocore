@@ -129,9 +129,7 @@ blank texture and a feed with no data look identical on screen.
 
 ## Hard constraints
 
-- **Ethics line, in writing from day one** — copy gods-eye-view's: models events, assets and
-  infrastructure. **No named-person search, no face recognition, no tracking individuals.**
-  Becomes non-optional the moment CCTV is ingested.
+- **Scope line** — models events, assets, infrastructure and systems. The README section that stated it was removed at the owner's request (2026-09-15); the cameras source keeps the statement in its own comment.
 - **Telegram is deferred** — IRONSIGHT admits it relies on "unofficial or undocumented public
   endpoints that may break without notice." Most brittle thing in the registry.
 - **Google Photorealistic 3D Tiles is paid** and scales per user. It is why gods-eye-view

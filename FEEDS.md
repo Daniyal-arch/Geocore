@@ -8,11 +8,11 @@ Update the checkbox when a feed lands. See [KEYS.md](KEYS.md) for credentials.
 
 ```
 96  distinct sources found
-41  done          ████████████░░░░░░░░░░░░░░░░  43%  ~75,000 live points + 3 strips
+42  done          ████████████░░░░░░░░░░░░░░░░  44%  ~78,000 live points + 3 strips
  1  genuinely remaining — listed below
  1  blocked upstream (needs a key)
  2  excluded by decision — USGS Water, OpenAQ (bare readings, no event)
-51  backlog — every category is wanted; grouped in the UI, added in batches
+50  backlog — every category is wanted; grouped in the UI, added in batches
 
 Beyond the registry: Climate TRACE (emissions per facility, five-year series)
 is the first source added because it is DECISION data rather than because a
@@ -23,7 +23,7 @@ Running progress, verified endpoints and schema traps: [memory/DATA.md](memory/D
 
 ---
 
-## ✅ Done — 34
+## ✅ Done — 36
 
 Grouped in the panel under ten headings: hazards & weather, conflict & security,
 health & humanitarian, air, sea, space, infrastructure, cyber, economy, news.
@@ -52,10 +52,11 @@ silent runtime failures.
 | `rogue_netblocks` | Spamhaus DROP | 6 h | 898 places | each entry is a whole network; SBL ids carried |
 | `bgp_hijacks` | Cloudflare Radar | 15 min | ~70 / 24 h | confidence ≥ 4; placed on the hijacking network's country |
 | `news_events` | GDELT 2.0 export | 15 min | ~500 / 6 h | **city precision only**, conflict classes, ≥ 3 mentions; every point says machine-coded. The GEO API is dead (404 on its own example), the DOC API throttles below its stated limit |
-| `traffic_cameras` | LTA Singapore, Vegagerðin | 5 min | 508 | official road cameras; the tooltip shows the current still. Inside the README boundary: infrastructure, not people |
+| `ports` | NGA World Port Index, embedded | static | 2,951 | 135 large / 282 medium / 744 small / 1,784 very small; draft, max vessel, shelter, what is ashore |
+| `traffic_cameras` | LTA Singapore, Vegagerðin | 5 min | 508 | official road cameras; the tooltip shows the current still. Infrastructure, not people |
 | `markets` ⧉ | Yahoo chart, CoinGecko | 15 min | 7 gauges | **a strip, not marks** — S&P, VIX, Brent, gold, DXY, 10-yr, BTC with 7-day bars |
 | `prediction_markets` ⧉ | Polymarket, geopolitics tag | 15 min | 12 gauges | odds with a week of history; change shown in points, not percent |
-| `headlines` ⧉ | BBC, Guardian, France 24, DW, UN News, ReliefWeb RSS | 10 min | 40 | round-robin across desks; CNN's feed is dead (newest item April 2023) |
+| `headlines` ⧉ | BBC, Guardian, France 24, DW, UN News, ReliefWeb, + Reuters/AP/Al Jazeera/CNN via Google News | 10 min | 60 | round-robin across ten desks; duplicates and " - Source" suffixes stripped |
 | `emissions` | Climate TRACE | 24 h | 1,800 | top 300 per point-like sector; **five-year series per facility**; land-use sectors excluded — their centroid is the middle of a country |
 | `eu_weather_alerts` | Meteoalarm CAP, 38 countries | 15 min | ~60–200 | yellow+ only; **no coordinates upstream** — regions geocoded by name once, ~75% placeable, the rest counted |
 | `dams` | Wikidata (SPARQL) | weekly | 6,701 | height read **with its unit** — 156 record feet; one row per *statement*, so deduped |
@@ -163,7 +164,7 @@ The notes are what each one needs, not why it is skipped.
 | **AISStream vessels** | WebSocket, not polling. Genuinely different pattern — deserves its own session. Handler exists in the private repo. |
 | **Telegram channels** | Unofficial endpoints (`t.me/s/<channel>` HTML) that IRONSIGHT admits "may break without notice" — build with that expectation, and a loud failure mode. |
 | **Google Photorealistic 3D Tiles** | **Paid**, per user. Needs a billing decision first. |
-| **CCTV** | Official public traffic-camera APIs (Singapore LTA, Taiwan THB, Ireland TII, Iceland, Austria) are straightforward. Scraped private cameras go through the boundary in README first. |
+| **CCTV** | Singapore LTA and Iceland are built. Taiwan (TDX), Ireland (TII) and Austria (ASFINAG) need free keys — see KEYS_TODO.md. |
 | **KiwiSDR · OpenMHZ · Meshtastic · APRS** | Receiver and system locations are points; APRS needs a key. |
 | **Shodan** | The search API is paid; **InternetDB** is keyless per-IP and enough to enrich the cyber layers. |
 | **Sentinel-1 SAR / OPERA / EGMS** | Needs NASA Earthdata auth and heavy processing. Belongs to the archive phase. |
@@ -236,13 +237,11 @@ ReliefWeb v1 (410 Gone) · GVP `Eruptions1960` WFS layer (400)
 
 ### Blocked by their server, not by us
 
-- **World Port Index** (NGA) — delivered one complete 6 MB file, then partials, then
-  stopped answering. Static public-domain data: fetch once when their server recovers,
-  check it in. The retry loop overwrote the good copy; that was ours.
+- ~~**World Port Index** (NGA)~~ — their server came back; the file is embedded in the binary (`internal/feed/data/`, public domain) and the `ports` layer reads it. Refresh by hand, per the comment in `ports.go`.
 - **ransomware.live** — the free v2 API is documented and every path returns the site's
   404 page. PRO is free with registration → `RANSOMWARE_LIVE_API_KEY` in KEYS.md.
-- **Ireland TII, Austria ASFINAG, Taiwan THB cameras** — 403 / timeout.
-- **Al Jazeera RSS** — connection reset; **Reuters** — gone; **AP** — Cloudflare.
+- **Ireland TII, Austria ASFINAG, Taiwan THB cameras** — key-gated, not broken: all three have free registration, listed in KEYS_TODO.md. Taiwan's freeway server times out from abroad but the official TDX API works with a key.
+- **Al Jazeera, Reuters, AP, CNN** — their own feeds reset, are gone, answer 403 to non-browsers, or froze in 2023. All four are in the headlines strip through Google News RSS (`site:` queries, keyless).
 
 ### Backlog — 51, all wanted
 
