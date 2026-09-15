@@ -130,6 +130,10 @@ type adsbFiResponse struct {
 		// different things: an old transponder says nothing, a jammed one says
 		// zero. Feeds the GPS-interference grid — see gpsgrid.go.
 		NIC *int `json:"nic"`
+		// How the position was obtained: "adsb_icao" is the aircraft's own
+		// broadcast; "mlat" is triangulated by receivers and carries no NIC
+		// the aircraft ever stated. Only the former says anything about GPS.
+		Source string `json:"type"`
 	} `json:"ac"`
 }
 
@@ -219,7 +223,15 @@ func (a *ADSBCivil) tile(ctx context.Context, lat, lon float64) ([]Point, error)
 		if ac.Hex == "" || ac.Lat == 0 && ac.Lon == 0 {
 			continue
 		}
-		gpsInterference.add(ac.Lat, ac.Lon, ac.NIC)
+		// ONLY AIRCRAFT IN CRUISE, WITH THEIR OWN POSITION. On the ground and
+		// on approach, low NIC is routine — no sky view, transponder quirks —
+		// and the first grid put its worst cell on Frankfurt airport at 41%
+		// "degraded", which is not jamming, it is taxiing. MLAT positions are
+		// computed by receivers and say nothing about the aircraft's GPS.
+		if !ac.AltBaro.onGround && ac.AltBaro.feet >= gpsMinAltitudeFt &&
+			strings.HasPrefix(ac.Source, "adsb") {
+			gpsInterference.add(ac.Lat, ac.Lon, ac.NIC)
+		}
 
 		var alt *float64
 		if ac.AltBaro.onGround {

@@ -41,8 +41,17 @@ import (
 const (
 	gpsDegradedNIC = 6  // this or lower is a degraded fix
 	gpsWindow      = 12 // sweeps kept; at 5 min each, one hour
-	gpsMinSamples  = 12 // reports a cell needs before it is drawn
-	gpsMinPercent  = 2  // below this the cell is normal and not drawn
+	// Reports a cell needs before it is drawn. Even in clean airspace ~2% of
+	// aircraft report a poor fix from their own equipment, so a cell at 15%
+	// on sixteen reports is two old business jets, not a jammer. Thirty
+	// reports is where a percentage starts to mean something; a busy cell
+	// gathers that in the first few sweeps, an empty one never draws.
+	gpsMinSamples = 30
+	gpsMinPercent = 2 // below this the cell is normal and not drawn
+
+	// Below this, low NIC is the airport, not the sky. Ten thousand feet is
+	// where the terminal area ends and where gpsjam draws the same line.
+	gpsMinAltitudeFt = 10_000
 )
 
 type gpsCell struct{ degraded, total int }
