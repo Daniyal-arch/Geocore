@@ -8,11 +8,11 @@ Update the checkbox when a feed lands. See [KEYS.md](KEYS.md) for credentials.
 
 ```
 96  distinct sources found
-27  done          ████████░░░░░░░░░░░░░░░░░░░░  28%  ~80,000 live points
+41  done          ████████████░░░░░░░░░░░░░░░░  43%  ~75,000 live points + 3 strips
  1  genuinely remaining — listed below
  1  blocked upstream (needs a key)
  2  excluded by decision — USGS Water, OpenAQ (bare readings, no event)
-65  backlog — every category is wanted; grouped in the UI, added in batches
+51  backlog — every category is wanted; grouped in the UI, added in batches
 
 Beyond the registry: Climate TRACE (emissions per facility, five-year series)
 is the first source added because it is DECISION data rather than because a
@@ -23,7 +23,19 @@ Running progress, verified endpoints and schema traps: [memory/DATA.md](memory/D
 
 ---
 
-## ✅ Done — 20
+## ✅ Done — 34
+
+Grouped in the panel under ten headings: hazards & weather, conflict & security,
+health & humanitarian, air, sea, space, infrastructure, cyber, economy, news.
+
+**Where a mark goes when the data has no coordinates** — every point states which:
+
+| Data carries | Placement | `precision` |
+|---|---|---|
+| a region name | geocoded once (Nominatim, boundaries only, cached forever) | `region`, `province (approximate)` |
+| a country | the country's centroid | `country` |
+| an IP address | ip-api, city level, cached | `ip geolocation (city)` |
+| nothing | **not on the globe** — a strip of gauges under the heading | — |
 
 All keyless. Each endpoint was hit live and its real payload inspected *before* the
 parser was written — which caught six type surprises that would otherwise have been
@@ -31,6 +43,19 @@ silent runtime failures.
 
 | Feed id | Source | Interval | Live count | Notes |
 |---|---|---|---|---|
+| `gps_interference` | derived from ADS-B integrity | 5–10 min | grid cells | cruising aircraft only, ≥30 reports per 1° cell; **the first grid put its worst cell on Frankfurt airport** — taxiing, not jamming |
+| `ukraine_air_alerts` | Neptun | 2 min | ~45 districts | Ukrainian names geocoded via OSM's native names; threat read from the siren's reason |
+| `disease_outbreaks` | WHO DON | 1 h | 3 | disease + country from the title; "Global"/"Multi-locations" skipped |
+| `displacement` | UNHCR | 1 h (API cached 20 h) | 90 countries | **five-year series** — Sudan 4.2 M → 12.4 M → 10 M; UNHCR's labels rewritten before geocoding |
+| `buoys` | NOAA NDBC | 30 min | 759 | Douglas sea state; **48 h wave series** for stations ≥ 2.5 m; ~500 are wind-only coastal stations |
+| `tor_exits` | Tor Project | 1 h | 241 places / 1,500 exits | one mark per city, sized by count, hosting network named |
+| `rogue_netblocks` | Spamhaus DROP | 6 h | 898 places | each entry is a whole network; SBL ids carried |
+| `bgp_hijacks` | Cloudflare Radar | 15 min | ~70 / 24 h | confidence ≥ 4; placed on the hijacking network's country |
+| `news_events` | GDELT 2.0 export | 15 min | ~500 / 6 h | **city precision only**, conflict classes, ≥ 3 mentions; every point says machine-coded. The GEO API is dead (404 on its own example), the DOC API throttles below its stated limit |
+| `traffic_cameras` | LTA Singapore, Vegagerðin | 5 min | 508 | official road cameras; the tooltip shows the current still. Inside the README boundary: infrastructure, not people |
+| `markets` ⧉ | Yahoo chart, CoinGecko | 15 min | 7 gauges | **a strip, not marks** — S&P, VIX, Brent, gold, DXY, 10-yr, BTC with 7-day bars |
+| `prediction_markets` ⧉ | Polymarket, geopolitics tag | 15 min | 12 gauges | odds with a week of history; change shown in points, not percent |
+| `headlines` ⧉ | BBC, Guardian, France 24, DW, UN News, ReliefWeb RSS | 10 min | 40 | round-robin across desks; CNN's feed is dead (newest item April 2023) |
 | `emissions` | Climate TRACE | 24 h | 1,800 | top 300 per point-like sector; **five-year series per facility**; land-use sectors excluded — their centroid is the middle of a country |
 | `eu_weather_alerts` | Meteoalarm CAP, 38 countries | 15 min | ~60–200 | yellow+ only; **no coordinates upstream** — regions geocoded by name once, ~75% placeable, the rest counted |
 | `dams` | Wikidata (SPARQL) | weekly | 6,701 | height read **with its unit** — 156 record feet; one row per *statement*, so deduped |
@@ -209,7 +234,17 @@ AISStream vessels · ACLED · Global Fishing Watch
 Meteoalarm (legacy feed 404 — **EU weather alerts remain uncovered**) ·
 ReliefWeb v1 (410 Gone) · GVP `Eruptions1960` WFS layer (400)
 
-### Backlog — 65, all wanted
+### Blocked by their server, not by us
+
+- **World Port Index** (NGA) — delivered one complete 6 MB file, then partials, then
+  stopped answering. Static public-domain data: fetch once when their server recovers,
+  check it in. The retry loop overwrote the good copy; that was ours.
+- **ransomware.live** — the free v2 API is documented and every path returns the site's
+  404 page. PRO is free with registration → `RANSOMWARE_LIVE_API_KEY` in KEYS.md.
+- **Ireland TII, Austria ASFINAG, Taiwan THB cameras** — 403 / timeout.
+- **Al Jazeera RSS** — connection reset; **Reuters** — gone; **AP** — Cloudflare.
+
+### Backlog — 51, all wanted
 
 See the category table above. These are to be added, grouped in the panel as
 they land: **cyber** (Tor exits, DROP, abuse.ch, ransomware.live, KEV/NVD) ·
