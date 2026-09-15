@@ -44,7 +44,11 @@ func NewUNHCR() *UNHCR {
 
 func (u *UNHCR) Name() string { return "displacement" }
 
-func (u *UNHCR) Interval() time.Duration { return 24 * time.Hour }
+// Hourly, although the data is annual: the API result is cached for twenty
+// hours, so a re-poll costs nothing upstream — what it buys is a second pass
+// at geocoding whatever a network blip left unplaced, within the hour rather
+// than tomorrow.
+func (u *UNHCR) Interval() time.Duration { return 1 * time.Hour }
 
 // The first run geocodes ~90 countries at one request a second; after that
 // the table is on disk and a poll takes seconds.
