@@ -827,10 +827,22 @@ function esc(v: unknown): string {
   );
 }
 
+/**
+ * A prop named "image" is a picture — a traffic camera's current still. Drawn
+ * once, above the rows, with the point's time as a cache-buster so a camera
+ * whose URL never changes still shows the current frame.
+ */
+function imageRow(props: Record<string, unknown> | undefined, time: string): string {
+  const url = props?.image;
+  if (typeof url !== "string" || !/^https?:\/\//.test(url)) return "";
+  const src = url + (url.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(time);
+  return `<a class="timg" href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(src)}" alt="camera still" loading="lazy"></a>`;
+}
+
 function propRows(props: Record<string, unknown> | undefined, limit: number): string {
   return Object.entries(props ?? {})
-    // The series is drawn by seriesRows, not as "[object Object]".
-    .filter(([k, v]) => v != null && v !== "" && k !== "color" && k !== "series" && k !== "series_unit")
+    // The series is drawn by seriesRows and the image by imageRow.
+    .filter(([k, v]) => v != null && v !== "" && k !== "color" && k !== "series" && k !== "series_unit" && k !== "image")
     .slice(0, limit)
     .map(
       ([k, v]) =>
@@ -892,6 +904,7 @@ function describe(hit: Picked, limit: number): string {
     <div class="ttitle">${esc(p.label || p.id)}</div>
     <div class="tkind">${esc(sym.label)}</div>
     <div class="tcoord">${p.lat.toFixed(2)}, ${p.lon.toFixed(2)}${altText(p.alt)}</div>
+    ${imageRow(p.props, p.time)}
     ${seriesRows(hit.source, p)}
     ${propRows(p.props, limit)}`;
 }

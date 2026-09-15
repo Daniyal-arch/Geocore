@@ -302,6 +302,15 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [251, 191, 36],
     label: "Displaced people",
   },
+  traffic_cameras: {
+    group: "infrastructure",
+    categoryProp: "operator",
+    dense: true,
+    icon: "video",
+    size: 16,
+    color: [148, 163, 184],
+    label: "Traffic cameras (official)",
+  },
   news_events: {
     group: "news",
     categoryProp: "kind",
@@ -1037,6 +1046,11 @@ export function rangeFor(source: string, p: Point): number {
     case "bgp_hijacks":
       // A day's worth, already filtered by confidence. Small, and current.
       return RANGE.ALWAYS;
+
+    case "traffic_cameras":
+      // Five hundred cameras on one island are a texture from orbit and a
+      // tool from a hundred kilometres.
+      return RANGE.REGIONAL;
 
     case "news_events": {
       /**
