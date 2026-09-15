@@ -183,7 +183,7 @@ var wsRun = regexp.MustCompile(`\s+`)
 func cleanTitle(s string) string {
 	// Google News pads its " - Source" suffix with non-breaking spaces, which
 	// RE2's \s does not match and a plain " - " does not find.
-	s = strings.ReplaceAll(s, " ", " ")
+	s = strings.ReplaceAll(s, "\u00a0", " ")
 	s = strings.TrimSpace(wsRun.ReplaceAllString(s, " "))
 	// Google News appends " - Source", and some desks' own page titles already
 	// end the same way ("Iran war live - Al Jazeera - Al Jazeera"), so this
