@@ -31,14 +31,28 @@ var headlineFeeds = []struct{ name, url string }{
 	{"Guardian World", "https://www.theguardian.com/world/rss"},
 	{"France 24", "https://www.france24.com/en/rss"},
 	{"DW", "https://rss.dw.com/rdf/rss-en-world"},
-	// CNN's world feed still answers 200, and its newest item is from April
-	// 2023. Not listed: a dead feed that looks alive is worse than a 404.
 	{"UN News", "https://news.un.org/feed/subscribe/en/news/all/rss.xml"},
 	{"ReliefWeb", "https://reliefweb.int/updates/rss.xml"},
+	// THE DESKS WITHOUT A USABLE FEED OF THEIR OWN, through Google News.
+	// Reuters retired its public RSS; AP's hub feed answers 403 to anything
+	// but a browser; Al Jazeera's CDN resets the connection from here whatever
+	// the agent says; CNN's feed still answers 200 with a newest item from
+	// April 2023. Google News indexes all four within minutes and serves a
+	// keyless RSS of "headline - source" per site, with a redirect link. Not
+	// the desk's own wire, but the desk's headlines.
+	{"Reuters", googleNews("site:reuters.com")},
+	{"AP", googleNews("site:apnews.com/article")}, // /article: the stories, not the section pages
+	{"Al Jazeera", googleNews("site:aljazeera.com/news")},
+	{"CNN", googleNews("site:cnn.com world")},
+}
+
+func googleNews(q string) string {
+	return "https://news.google.com/rss/search?q=" + strings.ReplaceAll(q, " ", "+") +
+		"+when:1d&hl=en-US&gl=US&ceid=US:en"
 }
 
 const (
-	headlinesKeep   = 40
+	headlinesKeep   = 60
 	headlinesMaxAge = 24 * time.Hour
 )
 
@@ -132,17 +146,24 @@ func (h *Headlines) Fetch(ctx context.Context) ([]Point, error) {
 
 	// Round-robin across desks so one prolific feed does not fill the strip.
 	perSource := map[string]int{}
+	seenTitle := map[string]bool{}
 	gauges := make([]Gauge, 0, headlinesKeep)
 	for _, it := range items {
 		if perSource[it.source] >= headlinesKeep/len(headlineFeeds)+2 {
 			continue
 		}
+		// A live blog re-indexed every hour is one headline, not eight.
+		title := cleanTitle(it.Title)
+		if seenTitle[title] {
+			continue
+		}
+		seenTitle[title] = true
 		perSource[it.source]++
 		gauges = append(gauges, Gauge{
 			// The gauge set sorts by id ascending and a strip reads newest
 			// first, so the id carries the time inverted.
 			ID:    fmt.Sprintf("hl-%010d-%s", 9_999_999_999-it.at.Unix(), slug(it.source)),
-			Label: cleanTitle(it.Title),
+			Label: title,
 			Unit:  "headline",
 			Note:  it.source,
 			Link:  strings.TrimSpace(it.Link),
@@ -159,7 +180,18 @@ func (h *Headlines) Fetch(ctx context.Context) ([]Point, error) {
 var wsRun = regexp.MustCompile(`\s+`)
 
 func cleanTitle(s string) string {
+	// Google News pads its " - Source" suffix with non-breaking spaces, which
+	// RE2's \s does not match and a plain " - " does not find.
+	s = strings.ReplaceAll(s, " ", " ")
 	s = strings.TrimSpace(wsRun.ReplaceAllString(s, " "))
+	// Google News appends " - Source", and some desks' own page titles already
+	// end the same way ("Iran war live - Al Jazeera - Al Jazeera"), so this
+	// runs twice. The desk is already named in the row.
+	for n := 0; n < 2; n++ {
+		if i := strings.LastIndex(s, " - "); i > 8 && len(s)-i < 40 {
+			s = s[:i]
+		}
+	}
 	if len(s) > 140 {
 		s = s[:140] + "…"
 	}
