@@ -43,7 +43,7 @@ var headlineFeeds = []struct{ name, url string }{
 	{"Reuters", googleNews("site:reuters.com")},
 	{"AP", googleNews("site:apnews.com/article")}, // /article: the stories, not the section pages
 	{"Al Jazeera", googleNews("site:aljazeera.com/news")},
-	{"CNN", googleNews("site:cnn.com world")},
+	{"CNN", googleNews("site:cnn.com/2026")}, // dated paths: the stories, not the section hubs
 }
 
 func googleNews(q string) string {
@@ -152,9 +152,10 @@ func (h *Headlines) Fetch(ctx context.Context) ([]Point, error) {
 		if perSource[it.source] >= headlinesKeep/len(headlineFeeds)+2 {
 			continue
 		}
-		// A live blog re-indexed every hour is one headline, not eight.
+		// A live blog re-indexed every hour is one headline, not eight; and a
+		// two-word title is a section hub ("Immigration"), not a story.
 		title := cleanTitle(it.Title)
-		if seenTitle[title] {
+		if seenTitle[title] || len(strings.Fields(title)) < 4 {
 			continue
 		}
 		seenTitle[title] = true
