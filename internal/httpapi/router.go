@@ -50,6 +50,10 @@ type FeedSummary struct {
 	// on a 15 s cycle should obviously not be polled the same way, and only the
 	// server knows which is which.
 	IntervalSeconds int `json:"interval_seconds" doc:"How often this feed refreshes upstream. Clients should not re-fetch faster than this." example:"300"`
+	// See store.Snapshot: a source answering 200 with nothing is the
+	// failure mode that hides. Published so a client can say so.
+	LastData   string `json:"last_data,omitempty" doc:"When this feed last returned any data"`
+	EmptyPolls int    `json:"empty_polls,omitempty" doc:"Consecutive polls that returned nothing"`
 }
 
 type listFeedsOutput struct {
@@ -183,6 +187,8 @@ func New(s *store.Store, intervals map[string]time.Duration,
 				UpdatedAt:       snap.UpdatedAt,
 				Error:           snap.Err,
 				IntervalSeconds: int(intervals[snap.Source].Seconds()),
+				LastData:        nonZeroTime(snap.LastData),
+				EmptyPolls:      snap.EmptyPolls,
 			})
 		}
 		out.Body.Total = len(out.Body.Feeds)
@@ -370,4 +376,13 @@ func cors(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// nonZeroTime formats a time, or returns "" for the zero value — so a feed
+// that has never had data omits the field rather than reporting year 1.
+func nonZeroTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }

@@ -28,6 +28,22 @@ type Snapshot struct {
 	// that silently returns nothing looks identical to a feed with no events.
 	// Say which it is.
 	Err string `json:"error,omitempty"`
+
+	// THE SILENT-FAILURE FIELDS.
+	//
+	// An error is the easy case: something said no, and it is on the record.
+	// The dangerous case is a source that answers 200 with nothing — FIRMS
+	// served a CSV header and zero rows worldwide for days, and nothing in
+	// the system could tell that from "no fires today" without a person
+	// noticing the globe looked wrong.
+	//
+	// So the store remembers when a source last had data and how many polls
+	// in a row have come back empty. A layer that has NEVER had data is a
+	// different problem from one that went quiet, and both are different from
+	// a genuinely quiet feed like cyclones in a calm week — which is why this
+	// is reported rather than judged here.
+	LastData   time.Time `json:"last_data,omitempty"`
+	EmptyPolls int       `json:"empty_polls,omitempty"`
 }
 
 // Store is a concurrent-safe map of source name -> snapshot.
@@ -78,12 +94,23 @@ func (s *Store) Set(source string, points []feed.Point) {
 	s.mu.Lock()         // exclusive: no readers, no other writers
 	defer s.mu.Unlock() // always release, even if something panics below
 
-	s.data[source] = Snapshot{
+	now := time.Now().UTC()
+	prev := s.data[source]
+
+	snap := Snapshot{
 		Source:    source,
 		Points:    points,
 		Count:     len(points),
-		UpdatedAt: time.Now().UTC(),
+		UpdatedAt: now,
+		LastData:  prev.LastData,
 	}
+	if len(points) > 0 {
+		snap.LastData = now
+		snap.EmptyPolls = 0
+	} else {
+		snap.EmptyPolls = prev.EmptyPolls + 1
+	}
+	s.data[source] = snap
 }
 
 // SetErr records a failed poll WITHOUT discarding the last good data.

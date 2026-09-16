@@ -104,6 +104,17 @@ function dueSources(): string[] {
     if (isGaugeSource(src)) return false;
     // Never seen it: always pull, whatever the cadence.
     if (!state.data.has(src)) return true;
+    /**
+     * WE HAVE NOTHING AND THE SERVER HAS SOMETHING: pull, whatever the cadence.
+     *
+     * A feed that was empty or broken when the page loaded got an empty array
+     * cached here, and the cadence then held that emptiness for the feed's
+     * whole interval — an HOUR for fires, a DAY for the volcano catalogue.
+     * The layer read 0 in the panel while the server had 23,823 points, and
+     * nothing would have corrected it until the interval elapsed.
+     */
+    const have = state.data.get(src)?.length ?? 0;
+    if (have === 0 && (state.feeds.get(src)?.count ?? 0) > 0) return true;
     const secs = state.feeds.get(src)?.interval_seconds ?? 0;
     // Floor at the refresh tick — a feed faster than our own loop is simply
     // pulled every loop.
@@ -287,6 +298,25 @@ function layerRow(source: string): HTMLElement {
       const em = document.createElement("em");
       em.className = "tr down";
       em.textContent = "upstream down";
+      em.title = st.error;
+      lbl.appendChild(em);
+    } else if (count === 0 && st && (st.empty_polls ?? 0) >= 3) {
+      /**
+       * THE FAILURE THAT HIDES. A source answering 200 with nothing looks
+       * exactly like a quiet week, and nothing in the UI could tell them
+       * apart — FIRMS served an empty CSV for days and the only symptom was
+       * a globe that looked wrong.
+       *
+       * Three empty polls in a row is not proof of a fault; some feeds are
+       * genuinely quiet. So it is reported, not judged: how long it has been
+       * silent, and when it last had data.
+       */
+      const em = document.createElement("em");
+      em.className = "tr quiet";
+      em.textContent = st.last_data ? `quiet ${ageOf(st.last_data)}` : "never any data";
+      em.title = st.last_data
+        ? `${st.empty_polls} polls in a row returned nothing. Last data ${new Date(st.last_data).toLocaleString()}.`
+        : `${st.empty_polls} polls in a row returned nothing, and this feed has never returned any.`;
       lbl.appendChild(em);
     } else if (nTrails) {
       const em = document.createElement("em");
@@ -1094,8 +1124,14 @@ async function refresh() {
 
     const down = feeds.feeds.filter((f) => f.error && f.count === 0).length;
     const stale = feeds.feeds.filter((f) => f.error && f.count > 0).length;
+    // Silent: answering, but with nothing, for several polls running. Counted
+    // separately because it is the failure that looks like health.
+    const quiet = feeds.feeds.filter(
+      (f) => !f.error && f.count === 0 && (f.empty_polls ?? 0) >= 3,
+    ).length;
     if (down) setStatus(`${feeds.feeds.length - down} live · ${down} down`, "err");
     else if (stale) setStatus(`${feeds.feeds.length - stale} live · ${stale} stale`, "warn");
+    else if (quiet) setStatus(`${feeds.feeds.length - quiet} live · ${quiet} quiet`, "warn");
 
     /**
      * SATELLITES COME AS ORBITS, NOT POSITIONS.

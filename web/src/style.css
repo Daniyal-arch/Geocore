@@ -197,6 +197,7 @@ html, body {
 .lbl { flex: 1; display: flex; flex-direction: column; gap: 1px; }
 /* "n tracked" under a layer name — only appears for feeds with trail history. */
 .tr.down { color: var(--err); }
+.tr.quiet { color: var(--warn); }
 .tr {
   font-family: var(--mono); font-size: 9px; font-style: normal;
   letter-spacing: .06em; color: var(--accent); opacity: .75;

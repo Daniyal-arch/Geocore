@@ -22,6 +22,10 @@ export interface FeedStatus {
   error?: string;
   /** How often the server refreshes this feed upstream, in seconds. */
   interval_seconds?: number;
+  /** When this feed last returned any data at all. Absent if it never has. */
+  last_data?: string;
+  /** Consecutive polls that came back empty. */
+  empty_polls?: number;
 }
 
 export interface FeedsResponse {
