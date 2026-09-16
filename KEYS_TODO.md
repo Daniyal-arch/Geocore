@@ -57,10 +57,21 @@ Tick the box when the key is in `.env`. Never commit `.env`; it is gitignored.
 - [x] **`APRS_FI_API_KEY`** *(held; not wired — the API is per-callsign only, no global layer)* — amateur-radio position reports worldwide (APRS).
   → [aprs.fi](https://aprs.fi) → *My account* → API key.
 
-- [~] **`REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET`** *(app creation blocked until Reddit approves the API registration ticket)* — r/worldnews and regional
-  subreddits for the News strip. The JSON endpoints block unauthenticated clients.
-  → [reddit.com/prefs/apps](https://www.reddit.com/prefs/apps) → *create app*
-  (script type).
+- [x] ~~**`REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET`**~~ — **declined, 2026-09-15**, and
+  not worth re-applying now. Reddit's Data Team sent the form decline: "not in
+  compliance with Reddit's Responsible Builder Policy and/or lacks necessary
+  details", with no specifics. Two likely reasons: the account was a day old with
+  no history, and "read post titles into a news strip" offers Reddit nothing a
+  plain RSS feed does not.
+
+  **Not a loss.** The headlines strip already carries ten desks — BBC, Guardian,
+  France 24, DW, UN News, ReliefWeb, Reuters, AP, Al Jazeera, CNN — and r/worldnews
+  would mostly link to those same stories one hop removed. Nothing depends on it.
+
+  If revisited: let the account age, then reapply with a live public URL for the
+  globe and the honest benefit — it sends readers back to Reddit threads — which is
+  only persuasive once there is a running site to point at. Re-submitting the same
+  application from the same account gets the same letter.
 
 ## Needs an email, not a key
 

@@ -32,7 +32,7 @@ Updated 2026-09-06.
 | `FRED_API_KEY` | `macro` — five US series on the desk: DGS10, T10Y2Y, FEDFUNDS, DCOILWTICO, DTWEXBGS | **live**. Exactly the series named in the key request |
 | `N2YO_API_KEY` | satellite passes and metadata | **held, not wired** — everything it serves already comes from CelesTrak and Space-Track; no reason to spend its quota duplicating a layer |
 | `APRS_FI_API_KEY` | APRS positions | **held, not wired** — their API answers one callsign at a time and forbids bulk pulls; a global APRS layer needs the raw APRS-IS network instead |
-| `REDDIT_*` | r/worldnews for the headlines strip | **held, blocked** — app creation waits on Reddit's API registration ticket |
+| `REDDIT_*` | r/worldnews for the headlines strip | **declined by Reddit, 2026-09-15** — form refusal citing the Responsible Builder Policy, no specifics. See KEYS_TODO.md; not re-applying, and nothing depends on it |
 
 > **All three arrived through a chat transcript and should be rotated.** The
 > Global Fishing Watch token's payload also names the `Taiyo` application — the same one whose
