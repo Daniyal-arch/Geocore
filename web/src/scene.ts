@@ -1405,6 +1405,41 @@ export function createScene(container: HTMLElement): Scene {
       let lastPickAt = 0;
       let lx = 0;
       let ly = 0;
+      let overCanvas = false;
+
+      /** One pick at the last known cursor position, and report it. */
+      const pickNow = () => {
+        lastPickAt = performance.now();
+        const picked = scene.pick(new Cartesian2(lx, ly));
+        const id = picked?.id;
+        const hit =
+          id && typeof id === "object" && ("point" in id || "route" in id)
+            ? (id as Picked)
+            : null;
+        cb(hit, lx, ly);
+      };
+
+      const schedule = () => {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(() => {
+          queued = false;
+          // Navigating, not inspecting: drop the tooltip and skip the pick.
+          if (isNavigating()) {
+            cb(null, lx, ly);
+            return;
+          }
+          if (overCanvas) pickNow();
+        });
+      };
+
+      scene.canvas.addEventListener("mouseenter", () => {
+        overCanvas = true;
+      });
+      scene.canvas.addEventListener("mouseleave", () => {
+        overCanvas = false;
+        cb(null, lx, ly);
+      });
 
       scene.canvas.addEventListener(
         "mousemove",
@@ -1412,29 +1447,31 @@ export function createScene(container: HTMLElement): Scene {
           const ev = e as MouseEvent;
           lx = ev.offsetX;
           ly = ev.offsetY;
-          if (queued) return;
-          const now = performance.now();
-          if (now - lastPickAt < PICK_INTERVAL_MS) return;
-          queued = true;
-          requestAnimationFrame(() => {
-            queued = false;
-            // Navigating, not inspecting. Clear any tooltip and skip the pick.
-            if (isNavigating()) {
-              cb(null, lx, ly);
-              return;
-            }
-            lastPickAt = performance.now();
-            const picked = scene.pick(new Cartesian2(lx, ly));
-            const id = picked?.id;
-            const hit =
-              id && typeof id === "object" && ("point" in id || "route" in id)
-                ? (id as Picked)
-                : null;
-            cb(hit, lx, ly);
-          });
+          overCanvas = true;
+          if (performance.now() - lastPickAt < PICK_INTERVAL_MS) return;
+          schedule();
         },
         { passive: true },
       );
+
+      /**
+       * RE-PICK WHEN THE WORLD MOVES UNDER A STATIONARY CURSOR.
+       *
+       * mousemove does not fire when the camera moves and the mouse does not,
+       * so after a rotate or a zoom the tooltip went on describing whatever
+       * had been under the pointer BEFORE the globe turned — a stale panel
+       * that only cleared when the mouse was jiggled. Following the camera
+       * fixes that: once navigation settles, pick again where the cursor
+       * actually is, and show whatever is there now, or nothing.
+       */
+      let lastPickEye = Cartesian3.clone(scene.camera.positionWC, new Cartesian3());
+      scene.preRender.addEventListener(() => {
+        if (!overCanvas || isNavigating()) return;
+        if (Cartesian3.equals(scene.camera.positionWC, lastPickEye)) return;
+        if (performance.now() - lastPickAt < PICK_INTERVAL_MS) return;
+        Cartesian3.clone(scene.camera.positionWC, lastPickEye);
+        schedule();
+      });
     },
   };
 }
