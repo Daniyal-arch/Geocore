@@ -43,6 +43,7 @@ import anchorSvg from "./icons/anchor.svg?raw";
 import bugSvg from "./icons/bug.svg?raw";
 import lockSvg from "./icons/lock.svg?raw";
 import meteorSvg from "./icons/meteor.svg?raw";
+import plugSvg from "./icons/plug.svg?raw";
 import cableSvg from "./icons/cable.svg?raw";
 import zapSvg from "./icons/zap.svg?raw";
 import towerSvg from "./icons/tower-control.svg?raw";
@@ -85,6 +86,7 @@ const SVGS: Record<string, string> = {
   bug: bugSvg,
   lock: lockSvg,
   meteor: meteorSvg,
+  plug: plugSvg,
   cable: cableSvg,
   zap: zapSvg,
   "tower-control": towerSvg,

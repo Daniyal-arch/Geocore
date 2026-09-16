@@ -102,6 +102,7 @@ func main() {
 	reg.Add(feed.NewThreatFox(os.Getenv("THREATFOX_AUTH_KEY")))                             // malware C2 servers, 1 h (abuse.ch)
 	reg.Add(feed.NewRansomware(os.Getenv("RANSOMWARE_LIVE_API_KEY")))                       // ransomware victims by country, 30 min
 	reg.Add(feed.NewFRED(os.Getenv("FRED_API_KEY")))                                        // US macro gauges, 1 h (desk)
+	reg.Add(feed.NewENTSOE(os.Getenv("ENTSOE_API_KEY")))                                    // European grid load and fuel mix, 15 min
 
 	// --- cyber, keyless -------------------------------------------------------
 	// Address lists, placed through the shared IP geocoder (ip-api, cached).

@@ -321,6 +321,15 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [251, 191, 36],
     label: "Displaced people",
   },
+  grid: {
+    group: "infrastructure",
+    categoryProp: "zone",
+    defaultOn: true,
+    icon: "plug",
+    size: 26,
+    color: [163, 230, 53],
+    label: "Electricity grid (ENTSO-E)",
+  },
   traffic_cameras: {
     group: "infrastructure",
     categoryProp: "operator",
@@ -686,6 +695,12 @@ export function sizeFor(source: string, p: Point, base: number): number {
   if (source === "news_events") {
     const m = Number(p.props?.mentions ?? 1);
     return Math.max(12, Math.min(30, base * (0.7 + Math.log10(m) * 0.5)));
+  }
+  if (source === "grid") {
+    // Load in GW: Germany at 64 is the largest in Europe, Ireland at 4 the
+    // smallest carried. Log keeps the small grids legible.
+    const gw = Number(p.props?.load_mw ?? 0) / 1000;
+    if (gw > 0) return Math.max(16, Math.min(40, base * (0.7 + Math.log10(Math.max(1, gw)) * 0.7)));
   }
   if (source === "ransomware") {
     const n = Number(p.props?.victims_7d ?? 1);
@@ -1122,6 +1137,10 @@ export function rangeFor(source: string, p: Point): number {
       if (n >= 2) return RANGE.CONTINENTAL;
       return RANGE.REGIONAL;
     }
+
+    case "grid":
+      // Twenty zones, each a national grid. All worth seeing from orbit.
+      return RANGE.ALWAYS;
 
     case "traffic_cameras":
       // Five hundred cameras on one island are a texture from orbit and a
