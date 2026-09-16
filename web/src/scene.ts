@@ -722,8 +722,14 @@ export function createScene(container: HTMLElement): Scene {
       for (const r of l.culls) {
         // Both tests must pass: over the horizon, and within the significance
         // range the tiering assigned it.
+        //
+        // SQUARED distance, so this does not take 36,000 square roots per
+        // pass. The comparison is identical and sqrt is the expensive half.
+        const dx = eye.x - r.pos.x;
+        const dy = eye.y - r.pos.y;
+        const dz = eye.z - r.pos.z;
         const vis =
-          occluder.isPointVisible(r.pos) && Cartesian3.distance(eye, r.pos) <= r.far;
+          dx * dx + dy * dy + dz * dz <= r.far * r.far && occluder.isPointVisible(r.pos);
         // Cesium's show setter no-ops when the value is unchanged, so this does
         // not dirty the vertex buffer on a camera move that changes nothing.
         r.prim.show = vis;
@@ -734,11 +740,66 @@ export function createScene(container: HTMLElement): Scene {
     cullDirty = false;
   }
 
-  // Recomputed only when the camera actually moved. A thousand horizon tests is
-  // cheap, but running them on every frame of an idle globe is free waste.
+  /**
+   * THE CULL IS THROTTLED WHILE THE CAMERA IS MOVING, and that is the whole
+   * difference between a smooth zoom and a stuck one.
+   *
+   * A pass is O(number of markers): with every layer on that is tens of
+   * thousands of horizon-and-range tests. Running it on every frame of a zoom
+   * — sixty times a second, while Cesium is also re-rendering — is what made
+   * the globe lock up under the cursor.
+   *
+   * Nothing is lost by running it less often. The test decides whether a mark
+   * is over the horizon or out of range, and a mark appearing a tenth of a
+   * second late during a zoom is imperceptible; the camera has not finished
+   * moving yet either way. A layer change still culls IMMEDIATELY, because
+   * that one is visible: new markers must not wait to appear.
+   */
+  const CULL_INTERVAL_MS = 120;
+  let lastCullAt = 0;
+
   scene.preRender.addEventListener(() => {
-    if (cullDirty || !Cartesian3.equals(scene.camera.positionWC, lastEye)) cull();
+    if (cullDirty) {
+      cull(); // a layer changed — no delay
+      lastCullAt = performance.now();
+      return;
+    }
+    if (Cartesian3.equals(scene.camera.positionWC, lastEye)) return;
+    const now = performance.now();
+    if (now - lastCullAt < CULL_INTERVAL_MS) return;
+    lastCullAt = now;
+    cull();
   });
+
+  /**
+   * Whether the viewer is NAVIGATING right now. The hover pick uses it to stay
+   * out of the way — see onHover.
+   *
+   * Measured from INPUT, not from camera position, and that distinction is
+   * load-bearing: the idle spin moves the camera on every single frame, so a
+   * position check would report "moving" forever and hover would never fire
+   * on a freshly loaded globe. A wheel, a drag or a pinch is navigation; a
+   * slow automatic rotation is not.
+   */
+  let navigatingUntil = 0;
+  const NAV_QUIET_MS = 220;
+  const markNavigating = () => {
+    navigatingUntil = performance.now() + NAV_QUIET_MS;
+  };
+  for (const evt of ["wheel", "pointerdown", "touchstart", "touchmove"]) {
+    scene.canvas.addEventListener(evt, markNavigating, { passive: true });
+  }
+  // A drag is a pointermove with a button held; a hover is not.
+  scene.canvas.addEventListener(
+    "pointermove",
+    (e) => {
+      if ((e as PointerEvent).buttons !== 0) markNavigating();
+    },
+    { passive: true },
+  );
+  function isNavigating(): boolean {
+    return performance.now() < navigatingUntil;
+  }
 
   function visibleCount(): number {
     return shown;
@@ -1325,21 +1386,44 @@ export function createScene(container: HTMLElement): Scene {
        *
        * A mousemove listener plus scene.pick() needs none of that machinery.
        */
+      /**
+       * PICKING IS EXPENSIVE AND IS RATIONED ACCORDINGLY.
+       *
+       * scene.pick renders the whole scene into an offscreen buffer to read
+       * back one pixel's id. Once per animation frame sounds throttled and is
+       * not: a mousemove stream is sixty frames a second, so it was sixty
+       * extra full renders a second on top of the visible one.
+       *
+       * Two rules fix it. Pick at most every PICK_INTERVAL_MS — a hover is a
+       * deliberate pause, not a sweep. And DO NOT PICK WHILE THE CAMERA IS
+       * MOVING: a zoom or a drag fires mousemove continuously, and nobody
+       * reading a tooltip is also spinning the globe. That combination —
+       * pick and cull competing on every frame of a zoom — is what locked up.
+       */
+      const PICK_INTERVAL_MS = 90;
       let queued = false;
+      let lastPickAt = 0;
       let lx = 0;
       let ly = 0;
+
       scene.canvas.addEventListener(
         "mousemove",
         (e) => {
           const ev = e as MouseEvent;
           lx = ev.offsetX;
           ly = ev.offsetY;
-          // One pick per frame at most. scene.pick renders an offscreen buffer,
-          // so picking on every mousemove would tank the frame rate.
           if (queued) return;
+          const now = performance.now();
+          if (now - lastPickAt < PICK_INTERVAL_MS) return;
           queued = true;
           requestAnimationFrame(() => {
             queued = false;
+            // Navigating, not inspecting. Clear any tooltip and skip the pick.
+            if (isNavigating()) {
+              cb(null, lx, ly);
+              return;
+            }
+            lastPickAt = performance.now();
             const picked = scene.pick(new Cartesian2(lx, ly));
             const id = picked?.id;
             const hit =

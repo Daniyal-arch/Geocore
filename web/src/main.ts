@@ -1019,13 +1019,27 @@ scene.onSelect((hit, x, y) => {
   placeTip(x, y);
 });
 
+/**
+ * The last feature the tooltip was built for. Moving the cursor across one
+ * marker fires several picks, and rebuilding innerHTML each time re-parses
+ * the HTML and, for a traffic camera, RE-REQUESTS THE IMAGE. Rebuild only
+ * when the feature under the cursor actually changed; moving still
+ * repositions the panel.
+ */
+let hoverKey = "";
+
 scene.onHover((hit: Picked | null, x: number, y: number) => {
   if (pinned) return;
   if (!hit) {
+    hoverKey = "";
     tip.style.display = "none";
     return;
   }
-  tip.innerHTML = describe(hit, 6);
+  const key = `${hit.source}|${hit.point?.id ?? hit.route?.id ?? ""}`;
+  if (key !== hoverKey) {
+    hoverKey = key;
+    tip.innerHTML = describe(hit, 6);
+  }
   placeTip(x, y);
 });
 
