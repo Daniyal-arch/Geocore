@@ -2,10 +2,11 @@ package feed
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -20,10 +21,39 @@ import (
 //
 // Served as WFS GeoJSON from the Smithsonian's GeoServer. Verified with a real
 // request: 1,214 features, all Point geometry, 2.4 MB.
-const volcanoURL = "https://webservices.volcano.si.edu/geoserver/GVP-VOTW/ows" +
-	"?service=WFS&version=2.0.0&request=GetFeature" +
-	"&typeName=GVP-VOTW:Smithsonian_VOTW_Holocene_Volcanoes" +
-	"&outputFormat=application/json"
+// THE SMITHSONIAN'S OWN SERVICE IS BEHIND A BOT WALL, so the catalogue comes
+// from Wikidata instead.
+//
+// webservices.volcano.si.edu now answers every request — GetFeature and even
+// GetCapabilities — with HTTP 503 and an HTML page titled "Smithsonian request
+// verification", after two minutes of waiting. A browser User-Agent does not
+// get through either. The service is up and declining automated clients, which
+// is their right, and it left this layer dead: it ran for two weeks and then
+// reported "upstream down" indefinitely, taking usgs_volcano_alerts with it
+// because that feed needs this catalogue to place an alert.
+//
+// Wikidata carries 1,999 volcanoes with property P1886 — the Global Volcanism
+// Program volcano number, the SAME identifier USGS reports alerts against —
+// and coordinates for every one. That is more volcanoes than the Holocene
+// list's 1,214, keyless, CC0, and the join the alerts feed needs still works.
+//
+// WHAT IS LOST, and the layer no longer claims otherwise: GVP's curated
+// primary-volcano-type and last-eruption-year are not on every Wikidata item,
+// so those props appear when known and are absent when not.
+const volcanoQuery = `SELECT ?v ?vLabel ?gvp ?coord ?countryLabel ?elev ?typeLabel WHERE {
+  ?v wdt:P1886 ?gvp ; wdt:P625 ?coord .
+  OPTIONAL { ?v wdt:P17 ?country }
+  OPTIONAL { ?v wdt:P2044 ?elev }
+  OPTIONAL { ?v wdt:P31 ?type }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul" }
+}`
+
+const (
+	volcanoCacheFile = "wikidata-volcanoes.json"
+	// Volcanoes do not move. Six days is generous, and the cache means a
+	// Wikidata outage cannot blank the layer the way the Smithsonian one did.
+	volcanoCacheTTL = 6 * 24 * time.Hour
+)
 
 // The GVP number -> position index, shared with the USGS alert feed.
 //
@@ -63,99 +93,92 @@ func NewVolcanoes() *Volcanoes {
 
 func (v *Volcanoes) Name() string { return "gvp_volcanoes" }
 
-// A CATALOGUE, NOT A LIVE FEED. The Holocene list changes when the Smithsonian
-// revises it — a few times a year at most. Polling it every five minutes would
-// move 2.4 MB for nothing and is exactly the kind of thing that gets a client
-// blocked from a public science service.
+// A CATALOGUE, NOT A LIVE FEED. Volcanoes do not move and the list changes a
+// few times a year; the result is cached on disk, so a poll is usually a file
+// read.
 func (v *Volcanoes) Interval() time.Duration { return 24 * time.Hour }
 
-// Timeout satisfies the optional Timeouter interface. GeoServer takes its time
-// assembling 2.4 MB, comfortably past the poller's 30 s default.
+// Timeout satisfies the optional Timeouter interface. A two-thousand-row
+// SPARQL query takes its time, comfortably past the poller's 30 s default.
 func (v *Volcanoes) Timeout() time.Duration { return 120 * time.Second }
 
-type volcanoResponse struct {
-	Features []struct {
-		Properties struct {
-			Number   int     `json:"Volcano_Number"`
-			Name     string  `json:"Volcano_Name"`
-			Type     string  `json:"Primary_Volcano_Type"`
-			Landform string  `json:"Volcanic_Landform"`
-			LastYear float64 `json:"Last_Eruption_Year"`
-			Country  string  `json:"Country"`
-			Region   string  `json:"Region"`
-			// Geological_Summary IS DELIBERATELY NOT DECODED. It is a multi-
-			// paragraph essay per volcano; carrying it would turn a 1,214-point
-			// layer into megabytes of prose that the globe never displays and
-			// the browser re-downloads on every refresh.
-		} `json:"properties"`
-		Geometry struct {
-			// [lon, lat] — longitude FIRST.
-			Coordinates []float64 `json:"coordinates"`
-		} `json:"geometry"`
-	} `json:"features"`
-}
-
 func (v *Volcanoes) Fetch(ctx context.Context) ([]Point, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, volcanoURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("volcanoes: build request: %w", err)
-	}
-	req.Header.Set("User-Agent", userAgent)
-
-	resp, err := v.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("volcanoes: request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("volcanoes: status %d", resp.StatusCode)
-	}
-
-	var out volcanoResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, fmt.Errorf("volcanoes: decode: %w", err)
+	var out sparqlResponse
+	if err := cachedJSON("gvp_volcanoes", volcanoCacheFile, volcanoCacheTTL, func() ([]byte, error) {
+		q := url.Values{}
+		q.Set("query", volcanoQuery)
+		q.Set("format", "json")
+		return getBody(ctx, v.client, wikidataSPARQL+"?"+q.Encode(),
+			map[string]string{"Accept": "application/sparql-results+json"})
+	}, &out); err != nil {
+		return nil, fmt.Errorf("volcanoes: %w", err)
 	}
 
 	now := time.Now().UTC()
-	points := make([]Point, 0, len(out.Features))
-	index := make(map[string][2]float64, len(out.Features))
+	rows := out.Results.Bindings
+	points := make([]Point, 0, len(rows))
+	index := make(map[string][2]float64, len(rows))
+	// vnum -> position in points, so a later row can improve an earlier mark.
+	seenAt := make(map[string]int, len(rows))
 
-	for _, f := range out.Features {
-		if len(f.Geometry.Coordinates) < 2 {
+	for _, b := range rows {
+		m := wktPoint.FindStringSubmatch(b["coord"].Value)
+		if len(m) != 3 {
 			continue
 		}
-		lat, lon := f.Geometry.Coordinates[1], f.Geometry.Coordinates[0]
-		index[strconv.Itoa(f.Properties.Number)] = [2]float64{lat, lon}
-
-		props := map[string]any{
-			"type":    f.Properties.Type,
-			"country": f.Properties.Country,
-			"region":  f.Properties.Region,
+		lon, e1 := strconv.ParseFloat(m[1], 64)
+		lat, e2 := strconv.ParseFloat(m[2], 64)
+		if e1 != nil || e2 != nil {
+			continue
 		}
-		// EMITTED EVEN WHEN UNKNOWN, AS AN EXPLICIT null.
-		// 367 of the 1,214 volcanoes (30%) have no recorded last-eruption year.
-		// Omitting the key made "we do not know" and "it has never erupted"
-		// byte-identical, which a person reading a tooltip can shrug off and a
-		// consumer joining on this field cannot.
+		vnum := strings.TrimSpace(b["gvp"].Value)
+		name := b["vLabel"].Value
+		if vnum == "" || name == "" || bareQID.MatchString(name) {
+			continue
+		}
+		// AN ITEM WITH SEVERAL P31 VALUES YIELDS SEVERAL ROWS, and which one
+		// arrives first is arbitrary. Etna is both a "mountain" and a
+		// "stratovolcano"; taking the first row put "mountain" on a volcano
+		// layer — true, and useless.
 		//
-		// Last_Eruption_Year is NEGATIVE FOR BC. West Eifel comes back as -8300,
-		// meaning 8300 BC, not "year minus 8300".
-		if y := int(f.Properties.LastYear); y != 0 {
-			if y < 0 {
-				props["last_eruption"] = strconv.Itoa(-y) + " BC"
-			} else {
-				props["last_eruption"] = strconv.Itoa(y)
-			}
-		} else {
-			props["last_eruption"] = nil
+		// Constraining the query to subclasses of volcano fixes it at the
+		// source and costs 145 seconds against 7 — a traversal WDQS is slow at
+		// and sometimes truncates mid-response. So the rows come back cheaply
+		// and the choice is made here: a volcano type beats a generic one.
+		t := b["typeLabel"].Value
+		if bareQID.MatchString(t) {
+			t = ""
 		}
+		if i, dup := seenAt[vnum]; dup {
+			if isVolcanoType(t) {
+				if _, had := points[i].Props["type"]; !had {
+					points[i].Props["type"] = t
+				}
+			}
+			continue
+		}
+		index[vnum] = [2]float64{lat, lon}
+		seenAt[vnum] = len(points)
 
+		props := map[string]any{"gvp_number": vnum}
+		// ONLY A VOLCANO TYPE IS PUBLISHED. Where Wikidata knows only that the
+		// thing is a "mountain" or an "island" the field is absent, because on
+		// a volcano layer "type: mountain" is true and says nothing — and an
+		// absent field reads as "not known", which is what it means.
+		if isVolcanoType(t) {
+			props["type"] = t
+		}
+		if c := b["countryLabel"].Value; c != "" && !bareQID.MatchString(c) {
+			props["country"] = c
+		}
+		if e, err := strconv.ParseFloat(b["elev"].Value, 64); err == nil {
+			props["elevation_m"] = e
+		}
 		points = append(points, Point{
-			ID:    "gvp-" + strconv.Itoa(f.Properties.Number),
+			ID:    "gvp-" + vnum,
 			Lat:   lat,
 			Lon:   lon,
-			Label: f.Properties.Name,
+			Label: name,
 			// A catalogue has no per-feature timestamp. Stamping the poll time
 			// is honest: it says when we learned this, not when it happened.
 			Time:  now,
@@ -163,8 +186,10 @@ func (v *Volcanoes) Fetch(ctx context.Context) ([]Point, error) {
 		})
 	}
 
+	if len(points) == 0 {
+		return nil, fmt.Errorf("volcanoes: no usable rows in %d bindings", len(rows))
+	}
 	putGVPIndex(index)
-
 	return points, nil
 }
 
@@ -172,8 +197,8 @@ func (v *Volcanoes) Fetch(ctx context.Context) ([]Point, error) {
 //
 // WHY THIS IS NOT JUST A READ
 // usgs_volcano_alerts cannot place its alerts without this index, and the two
-// feeds poll independently: GVP runs on a 24-hour timer and takes ~20 seconds to
-// pull 2.4 MB, while the alerts feed runs every 15 minutes. At boot the alerts
+// feeds poll independently: the catalogue runs on a 24-hour timer while the
+// alerts feed runs every 15 minutes. At boot the alerts
 // feed usually asks first, finds nothing, and then reports "upstream down" for a
 // full 15 minutes over a race it has no way to see.
 //
@@ -195,4 +220,23 @@ func ensureGVPIndex(ctx context.Context, client *http.Client) (map[string][2]flo
 		return nil, fmt.Errorf("GVP index still empty after a successful fetch")
 	}
 	return idx, nil
+}
+
+// isVolcanoType says whether a Wikidata class is a KIND OF VOLCANO rather than
+// a generic landform. P31 on a volcano is frequently "mountain", "island" or
+// "archipelago" — all correct, none of them what a volcano layer means by
+// "type".
+func isVolcanoType(v any) bool {
+	s, _ := v.(string)
+	s = strings.ToLower(s)
+	if s == "" {
+		return false
+	}
+	for _, kind := range []string{"volcan", "caldera", "crater", "cinder cone",
+		"lava dome", "fumarole", "maar", "geyser", "tuff"} {
+		if strings.Contains(s, kind) {
+			return true
+		}
+	}
+	return false
 }

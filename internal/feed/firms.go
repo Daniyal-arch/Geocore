@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -26,7 +27,29 @@ import (
 // fine without it.
 //
 // Verified with a real request: 12,170 rows, 983 KB, 4.0 s.
-const firmsURL = "https://firms.modaps.eosdis.nasa.gov/api/area/csv/%s/VIIRS_SNPP_NRT/world/1"
+// THE SENSOR LIST, IN ORDER, AND WHY THERE IS MORE THAN ONE.
+//
+// This was one URL naming VIIRS_SNPP_NRT, and Suomi-NPP went quiet: the
+// endpoint kept answering 200 with a CSV header and no rows — 122 bytes,
+// zero detections, worldwide. NOAA-20 returned 9,646 in the same minute and
+// MODIS 2,185, so the planet was not on fire any less; one satellite's
+// product had simply stopped. A layer wired to a single sensor is a layer
+// that dies quietly when that sensor does.
+//
+// Every sensor is fetched and the detections merged, deduplicated by pixel
+// and time. NOAA-20 and NOAA-21 carry the same VIIRS instrument as Suomi-NPP
+// at the same 375 m resolution, so the coverage is complementary rather than
+// redundant — three overpasses instead of one — and MODIS adds Terra and Aqua
+// at 1 km. A sensor returning nothing is a warning, not a failure, as long as
+// one of them has data.
+var firmsSources = []string{
+	"VIIRS_NOAA20_NRT",
+	"VIIRS_NOAA21_NRT",
+	"VIIRS_SNPP_NRT",
+	"MODIS_NRT",
+}
+
+const firmsURL = "https://firms.modaps.eosdis.nasa.gov/api/area/csv/%s/%s/world/1"
 
 type FIRMS struct {
 	client *http.Client
@@ -57,7 +80,45 @@ func (f *FIRMS) Interval() time.Duration { return 1 * time.Hour }
 func (f *FIRMS) Timeout() time.Duration { return 150 * time.Second }
 
 func (f *FIRMS) Fetch(ctx context.Context) ([]Point, error) {
-	url := fmt.Sprintf(firmsURL, f.key)
+	// Deduplicated across sensors: the satellites overlap at high latitudes,
+	// and the same fire seen twice in one pass is one fire.
+	seen := make(map[string]bool, 20000)
+	all := make([]Point, 0, 20000)
+	quiet := make([]string, 0, len(firmsSources))
+
+	for _, src := range firmsSources {
+		pts, err := f.sensor(ctx, src)
+		if err != nil {
+			slog.Warn("firms: sensor failed", "sensor", src, "err", err)
+			continue
+		}
+		if len(pts) == 0 {
+			quiet = append(quiet, src)
+			continue
+		}
+		for _, p := range pts {
+			if seen[p.ID] {
+				continue
+			}
+			seen[p.ID] = true
+			all = append(all, p)
+		}
+	}
+
+	if len(all) == 0 {
+		return nil, fmt.Errorf("firms: no detections from any of %d sensors", len(firmsSources))
+	}
+	if len(quiet) > 0 {
+		// Named, because a silent sensor is how this layer died the first time.
+		slog.Warn("firms: sensors returned no detections", "sensors", strings.Join(quiet, ","),
+			"kept", len(all))
+	}
+	return all, nil
+}
+
+// sensor fetches and parses one FIRMS product.
+func (f *FIRMS) sensor(ctx context.Context, source string) ([]Point, error) {
+	url := fmt.Sprintf(firmsURL, f.key, source)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -143,7 +204,10 @@ func (f *FIRMS) Fetch(ctx context.Context) ([]Point, error) {
 			Lat:   lat,
 			Lon:   lon,
 			Label: "Thermal anomaly",
-			Time:  firmsTime(get(rec, "acq_date"), get(rec, "acq_time")),
+			// Composed per SENSOR as well as per pixel, so the same fire seen
+			// by two satellites dedupes on position and time rather than
+			// counting twice.
+			Time: firmsTime(get(rec, "acq_date"), get(rec, "acq_time")),
 			Props: map[string]any{
 				// Fire radiative power, in megawatts — how big the fire is, and
 				// the only field here worth ranking on.
@@ -155,9 +219,8 @@ func (f *FIRMS) Fetch(ctx context.Context) ([]Point, error) {
 		})
 	}
 
-	if len(points) == 0 {
-		return nil, fmt.Errorf("firms: no usable detections in response")
-	}
+	// An empty result is not an error here: the caller decides, having asked
+	// every sensor. One quiet satellite is a warning; all of them is a failure.
 	return points, nil
 }
 

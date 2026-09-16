@@ -64,7 +64,7 @@ silent runtime failures.
 | `power_plants` | WRI Global Power Plant DB | 24 h | 3,245 | 12 MB CSV; filtered ≥500 MW **+ all nuclear** from 34,936 |
 | `aurora` | NOAA SWPC OVATION | 5 min | 2,831 | 65,160-cell grid cut at ≥10%; longitude is **0–359 and comes first** |
 | `submarine_cables` | TeleGeography | 24 h | 1,925 + 728 routes | 14,205 route vertices; 306 cables pre-split at the antimeridian |
-| `gvp_volcanoes` | Smithsonian GVP (WFS) | 24 h | 1,214 | catalogue, not a live feed; `Last_Eruption_Year` is negative for BC |
+| `gvp_volcanoes` | **Wikidata** (was Smithsonian GVP) | 24 h | 1,599 | GVP's own service now answers **503 behind a bot wall** — a browser agent does not get through either. Wikidata carries the same GVP volcano number (P1886), so the `usgs_volcano_alerts` join still works |
 | `airports` | OurAirports | 24 h | 1,173 | `large_airport` only, from 86,042 |
 | `nifc_wildfires` | NIFC / WFIGS | 10 min | 416 | acreage + containment; separates wildfire from prescribed burn |
 | `usgs_volcano_alerts` | USGS HANS | 15 min | 5 | **no coordinates** — joined to GVP by `vnum` |

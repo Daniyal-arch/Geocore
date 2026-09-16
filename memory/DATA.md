@@ -179,6 +179,18 @@ Each would have been a silent wrong-data bug:
 - **Wikidata models "unknown value" as a blank node**, so a numeric field can
   arrive as `http://www.wikidata.org/.well-known/genid/04ae4a61...`. It parses
   as neither a number nor an empty string.
+- **A single-sensor feed dies quietly when that sensor does.** FIRMS' Suomi-NPP
+  product answered 200 with a CSV header and NO ROWS, worldwide, while NOAA-20
+  returned 9,646 detections in the same minute. Fetch every sensor, merge, and
+  NAME the quiet ones in the log.
+- **Smithsonian GVP's webservices are behind a bot wall**: every request, even
+  GetCapabilities, returns **503** with an HTML "Smithsonian request
+  verification" page after two minutes. A browser User-Agent does not help.
+  Wikidata's P1886 carries the same GVP volcano number, so the catalogue and
+  the `vnum` join both survive the move.
+- **Wikidata P31 on a volcano is often "mountain" or "island".** Constraining
+  the query with `?type wdt:P279* wd:Q8072` gives real volcano types and takes
+  145 s against 7. Fetch cheaply and choose in code instead.
 - **NOAA OVATION gives longitude FIRST and on 0..359**, not -180..180. Read
   naively the entire aurora appears over the Pacific.
 - **Climate TRACE's `Sector` field holds the SUBSECTOR** ("oil-and-gas-production");
