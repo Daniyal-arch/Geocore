@@ -21,6 +21,7 @@ import {
   DEFAULT_SYMBOL,
   GROUPS,
   isGaugeSource,
+  expectsNoPoints,
   symbolFor,
   setLayerStyle,
   getLayerStyle,
@@ -300,7 +301,7 @@ function layerRow(source: string): HTMLElement {
       em.textContent = "upstream down";
       em.title = st.error;
       lbl.appendChild(em);
-    } else if (count === 0 && st && (st.empty_polls ?? 0) >= 3) {
+    } else if (count === 0 && st && (st.empty_polls ?? 0) >= 3 && !expectsNoPoints(source)) {
       /**
        * THE FAILURE THAT HIDES. A source answering 200 with nothing looks
        * exactly like a quiet week, and nothing in the UI could tell them
@@ -1127,7 +1128,12 @@ async function refresh() {
     // Silent: answering, but with nothing, for several polls running. Counted
     // separately because it is the failure that looks like health.
     const quiet = feeds.feeds.filter(
-      (f) => !f.error && f.count === 0 && (f.empty_polls ?? 0) >= 3,
+      (f) =>
+        !f.error &&
+        f.count === 0 &&
+        (f.empty_polls ?? 0) >= 3 &&
+        // Gauges and on-demand layers are zero by design, not by failure.
+        !expectsNoPoints(f.source),
     ).length;
     if (down) setStatus(`${feeds.feeds.length - down} live · ${down} down`, "err");
     else if (stale) setStatus(`${feeds.feeds.length - stale} live · ${stale} stale`, "warn");

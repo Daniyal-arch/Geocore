@@ -1,15 +1,15 @@
 # geocore
 
-**A real-time intelligence globe.** Thirty-six live sources — aircraft, ships,
-satellites, earthquakes, fires, storms, conflict, outages, emissions, markets, news —
-on one CesiumJS globe, served by a Go backend that polls upstream in the background and
+**A real-time intelligence globe.** Fifty live sources — aircraft, ships, satellites,
+earthquakes, tsunami warnings, fires, storms, aviation hazards, conflict, outages,
+emissions, markets, news — on one CesiumJS globe, served by a Go backend that polls upstream in the background and
 answers every request from memory.
 
 Built for decisions, not decoration: every layer is a signal someone acts on, every
 mark states how precisely it is placed, and anything with a time series shows it.
 
 ```
-Go 1.22+  ·  CesiumJS  ·  Vite/TypeScript  ·  36 sources  ·  ~75,000 live points  ·  no database
+Go 1.22+  ·  CesiumJS  ·  Vite/TypeScript  ·  50 sources  ·  ~90,000 live points  ·  no database
 ```
 
 ---
@@ -99,7 +99,7 @@ its worst cell on Frankfurt airport, which was taxiing, not jamming.
    ┌── poller goroutine (USGS, 5 min) ─────┐
    ├── poller goroutine (GDELT, 15 min) ───┤──▶  Store (RWMutex + map)  ──▶  HTTP handlers
    ├── poller goroutine (AIS, streamed) ───┤          in memory              read memory
-   └── poller goroutine (…36 sources) ─────┘                                (microseconds)
+   └── poller goroutine (…50 sources) ─────┘                                (microseconds)
 ```
 
 A user request never triggers an upstream call. One feed failing never affects another;

@@ -134,6 +134,11 @@ func main() {
 	reg.Add(feed.NewPorts())                                     // World Port Index, embedded (NGA, public domain)
 	reg.Add(feed.NewTraffic(os.Getenv("TOMTOM_API_KEY")))        // traffic, on demand only
 
+	// Round 8 — keyless, verified live 2026-09-16.
+	reg.Add(feed.NewTsunami())      // tsunami messages, 2 min  (NTWC + PTWC Atom, both basins)
+	reg.Add(feed.NewStormReports()) // storm reports, 10 min    (NOAA SPC; US only, ground truth)
+	reg.Add(feed.NewSigmets())      // aviation hazards, 10 min (AWC; US + international, areas)
+
 	// The API advertises each feed's cadence so clients can stop re-fetching a
 	// 24-hour catalogue every ten seconds.
 	//

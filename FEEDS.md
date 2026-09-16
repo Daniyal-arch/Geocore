@@ -71,6 +71,9 @@ silent runtime failures.
 | `emsc_quakes` | EMSC seismicportal | 5 min | 500 | depth is **already negative** in `coordinates[2]`, unlike USGS |
 | `nasa_eonet` | NASA EONET v3 | 30 min | 200 | mixes Point and Polygon geometries |
 | `usgs_quakes` | USGS all-day GeoJSON | 5 min | 196 | |
+| `sigmets` | NOAA AWC `isigmet` + `airsigmet` | 10 min | 139 | aviation hazard **areas** — publishes a mark at the centre and the outline as a route. `geom: "AREAS"` (plural) hands back a list OF rings instead of a ring; decoding straight into a vertex slice drops the whole international endpoint on the one message that uses it |
+| `storm_reports` | NOAA SPC `today.csv` | 10 min | 56 | **three CSVs concatenated** — tornado, wind, hail — each with its own header row. Hail is in **hundredths of an inch**; times are bare HHMM against a **12Z-to-12Z convective day**, so anything before 12Z is the next calendar date |
+| `tsunami` | NTWC (PAAQ) + PTWC (PHEB) Atom | 2 min | 2 | **W3C basic geo, not GeoRSS**. Level comes from the summary's `Category:` field — every message's glossary names all four levels, so reading the prose reports a routine no-danger statement as a warning. Each centre keeps exactly one message up until the next, which can be weeks |
 | `satellites` | CelesTrak, **11 groups** | 10 s | ~12,000 | ships orbital *elements*, not positions — propagated in the browser; every object carries a constellation |
 | `adsb_military` | adsb.lol `/v2/mil` | 15 s | 153 | `alt_baro` is int **or** `"ground"` |
 | `gdacs_disasters` | GDACS event list | 15 min | 100 | needs a 90 s timeout — measured 38 s |

@@ -43,6 +43,19 @@ export function isGaugeSource(source: string): boolean {
   return SYMBOLS[source]?.gauges === true;
 }
 
+/**
+ * True for layers whose empty store is normal rather than a symptom.
+ *
+ * Gauges publish values, not points, so their point count is zero forever by
+ * construction; an on-demand layer is only fetched for a region somebody is
+ * looking at. Both would otherwise trip the silent-failure badge on every
+ * single poll and teach a reader to ignore it.
+ */
+export function expectsNoPoints(source: string): boolean {
+  const sym = SYMBOLS[source];
+  return sym?.gauges === true || sym?.onDemand === true;
+}
+
 export const GROUPS: Array<{ id: Group; label: string }> = [
   { id: "hazards", label: "Hazards & weather" },
   { id: "conflict", label: "Conflict & security" },
@@ -67,6 +80,19 @@ export interface Symbol {
   gauges?: boolean;
   /** Tab name on the desk, for gauge sources. */
   desk?: string;
+  /**
+   * The layer is fetched for a REGION when somebody looks at one, never
+   * polled for the world.
+   *
+   * It matters to the health readout rather than to drawing. A feed that
+   * answers with nothing for poll after poll is normally a broken feed — that
+   * is the whole reason the store counts empty polls — but an on-demand layer
+   * is EXPECTED to sit at zero indefinitely, because its scheduled poll has no
+   * region to ask about. Badging it "quiet" would put a permanent warning on
+   * the one layer that is behaving exactly as designed, and a warning that is
+   * always on is a warning nobody reads.
+   */
+  onDemand?: boolean;
   /**
    * Shown when the page loads.
    *
@@ -444,6 +470,7 @@ export const SYMBOLS: Record<string, Symbol> = {
   },
   traffic: {
     group: "infrastructure",
+    onDemand: true,
     icon: "cloud-lightning",
     size: 20,
     color: [251, 146, 60],
@@ -523,6 +550,41 @@ export const SYMBOLS: Record<string, Symbol> = {
     size: 30,
     color: [248, 113, 113],
     label: "Volcano alerts",
+  },
+  tsunami: {
+    group: "hazards",
+    categoryProp: "level",
+    defaultOn: true,
+    icon: "waves",
+    size: 30,
+    // Deep blue rather than the hazard reds. Most of what this layer carries
+    // is an information statement saying there is NO danger, and colouring
+    // that like a warning would make the layer cry wolf every time a large
+    // quake happens somewhere in the Pacific.
+    color: [96, 165, 250],
+    label: "Tsunami messages",
+  },
+  storm_reports: {
+    group: "hazards",
+    categoryProp: "kind",
+    defaultOn: true,
+    dense: true,
+    icon: "tornado",
+    size: 20,
+    // Distinct from the NWS alert layer directly above it: an alert is what
+    // was forecast, a report is what someone actually saw happen.
+    color: [216, 180, 254],
+    label: "Storm reports (US)",
+  },
+  sigmets: {
+    group: "air",
+    categoryProp: "hazard",
+    defaultOn: true,
+    dense: true,
+    icon: "cloud-lightning",
+    size: 22,
+    color: [147, 197, 253],
+    label: "Aviation hazards",
   },
   submarine_cables: {
     group: "infrastructure",
@@ -1047,6 +1109,37 @@ export function rangeFor(source: string, p: Point): number {
     case "usgs_volcano_alerts":
       // A handful at a time, and every one of them is news. Always visible.
       return RANGE.ALWAYS;
+
+    case "tsunami": {
+      // Two marks in the world, and when one of them says warning it is the
+      // most important thing on the globe. An information statement is still
+      // worth seeing from orbit — it is the answer to "was that quake a
+      // tsunami?" — but it does not need to outrank a continent.
+      const lvl = String(p.props?.level ?? "");
+      if (lvl === "warning" || lvl === "advisory" || lvl === "watch") return RANGE.ALWAYS;
+      return RANGE.CONTINENTAL;
+    }
+
+    case "storm_reports": {
+      // Hundreds on an active day, clustered along one squall line. A tornado
+      // is news anywhere; a 60 mph gust is context once you are looking at the
+      // state it happened in.
+      const kind = String(p.props?.kind ?? "");
+      if (kind === "tornado") return RANGE.CONTINENTAL;
+      if (Number(p.props?.hail_in ?? 0) >= 2) return RANGE.REGIONAL;
+      if (Number(p.props?.speed_mph ?? 0) >= 75) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "sigmets": {
+      // Volcanic ash closes airspace and is the one a reader wants to see from
+      // orbit; a tropical cyclone SIGMET likewise. Turbulence and icing are
+      // real but constant — roughly forty of them are open at any moment.
+      const h = String(p.props?.hazard ?? "");
+      if (h === "VA" || h === "TC") return RANGE.ALWAYS;
+      if (h === "TS" || h === "CONVECTIVE" || h === "TSGR") return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
 
     case "nifc_wildfires": {
       // Acreage spans five orders of magnitude — a 578,000-acre complex and a

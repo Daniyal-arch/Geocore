@@ -139,8 +139,6 @@ function withHeight(flat: number[], h: number): number[] {
  */
 const ROUTE_HEIGHT = 600;
 
-/** Used when a route carries no colour of its own. */
-const ROUTE_FALLBACK = Color.fromCssColorString("#7dd3fc");
 
 export interface Picked {
   source: string;
@@ -810,6 +808,29 @@ export function createScene(container: HTMLElement): Scene {
   const routePrimitives = new Map<string, Primitive[]>();
 
   /**
+   * What each source's routes looked like when they were last built.
+   *
+   * Line geometry used to be built once per source and never again, which is
+   * right for the layer it was written for — submarine cables do not move. It
+   * is WRONG for a hazard area. A SIGMET polygon is amended as the storm
+   * travels and withdrawn when it expires, so a build-once layer would pin the
+   * first outlines it ever saw to the globe and keep drawing them after the
+   * hazard had gone: precisely the stale-area claim the server takes care not
+   * to make.
+   *
+   * So the signature below decides. Same routes, same ids, nothing rebuilt and
+   * the cable layer costs exactly what it did before; a changed set is torn
+   * down and rebuilt once.
+   */
+  const routeSignatures = new Map<string, string>();
+
+  function routeSignature(list: Route[]): string {
+    // Ids encode source, issuing office and validity start, so a reissued
+    // message changes the signature even when the polygon is identical.
+    return list.length + ":" + list.map((r) => r.id).join(",");
+  }
+
+  /**
    * Build line geometry once, as batched primitives.
    *
    * WHY NOT PolylineCollection, WHICH IS ALREADY HERE
@@ -833,20 +854,35 @@ export function createScene(container: HTMLElement): Scene {
    */
   function setRoutes(routes: Map<string, Route[]>) {
     for (const [source, list] of routes) {
-      if (routePrimitives.has(source)) continue; // already built
+      const sig = routeSignature(list);
+      if (routeSignatures.get(source) === sig) continue; // unchanged
+      routeSignatures.set(source, sig);
+
+      // Tear down the previous build before replacing it. Cesium owns these
+      // objects; dropping the reference without removing them leaks GPU
+      // buffers, which on a ten-minute refresh accumulates all day.
+      const old = routePrimitives.get(source);
+      if (old) {
+        for (const prim of old) scene.primitives.remove(prim);
+        routePrimitives.delete(source);
+      }
 
       const core: GeometryInstance[] = [];
+      // A route with no colour of its own takes the layer's. Cables carry
+      // TeleGeography's own palette; a hazard area has no upstream colour and
+      // should match the mark at its centre rather than borrow the cables' blue.
+      const layerColor = Color.fromBytes(...(symbolFor(source).color ?? [125, 211, 252]), 255);
 
       for (const route of list) {
         const css = String(route.props?.color ?? "");
         let color: Color;
         try {
           // Cesium throws on an unparseable colour string rather than degrading.
-          color = css ? Color.fromCssColorString(css) : ROUTE_FALLBACK;
+          color = css ? Color.fromCssColorString(css) : layerColor;
         } catch {
-          color = ROUTE_FALLBACK;
+          color = layerColor;
         }
-        if (!color) color = ROUTE_FALLBACK;
+        if (!color) color = layerColor;
 
         for (const seg of route.segments) {
           if (seg.length < 2) continue;
