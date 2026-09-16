@@ -754,7 +754,28 @@ export function createScene(container: HTMLElement): Scene {
    * that one is visible: new markers must not wait to appear.
    */
   const CULL_INTERVAL_MS = 120;
+  /**
+   * THE IDLE SPIN IS NOT NAVIGATION, AND PAYING NAVIGATION PRICES FOR IT BURNS
+   * THE FRAME BUDGET ON A VIEW NOBODY IS TOUCHING.
+   *
+   * The interval above exists because a cull is O(number of markers) and
+   * running it on every frame of a zoom locks the globe up. But the test that
+   * gates it — has the camera moved since the last pass? — is TRUE ON EVERY
+   * SINGLE FRAME while the globe is spinning, because spinning IS a camera
+   * move. So a completely untouched scene still culled eight times a second
+   * across every marker in every visible layer: with sixty thousand loaded
+   * that is the better part of half a million horizon tests per second, for a
+   * picture that was not changing in any way a viewer could see.
+   *
+   * The spin is slow on purpose — a full lap takes two minutes — so half a
+   * second of it turns the globe about three degrees. Marks do not cross the
+   * horizon meaningfully faster than that, and one arriving a few hundred
+   * milliseconds late during an idle rotation is imperceptible. Somebody
+   * actually driving the camera still gets the responsive cadence.
+   */
+  const CULL_IDLE_MS = 600;
   let lastCullAt = 0;
+  let wasNavigating = false;
 
   scene.preRender.addEventListener(() => {
     if (cullDirty) {
@@ -762,9 +783,19 @@ export function createScene(container: HTMLElement): Scene {
       lastCullAt = performance.now();
       return;
     }
+    const nav = isNavigating();
+    // The frame a drag or a zoom ENDS is the one whose result gets looked at,
+    // so it culls at once rather than waiting out the idle interval.
+    if (wasNavigating && !nav) {
+      wasNavigating = false;
+      lastCullAt = performance.now();
+      cull();
+      return;
+    }
+    wasNavigating = nav;
     if (Cartesian3.equals(scene.camera.positionWC, lastEye)) return;
     const now = performance.now();
-    if (now - lastCullAt < CULL_INTERVAL_MS) return;
+    if (now - lastCullAt < (nav ? CULL_INTERVAL_MS : CULL_IDLE_MS)) return;
     lastCullAt = now;
     cull();
   });
@@ -1436,37 +1467,86 @@ export function createScene(container: HTMLElement): Scene {
        * reading a tooltip is also spinning the globe. That combination —
        * pick and cull competing on every frame of a zoom — is what locked up.
        */
-      const PICK_INTERVAL_MS = 90;
-      let queued = false;
+      /**
+       * A HOVER IS A PAUSE, SO THE PICK WAITS FOR ONE. This is a debounce, not
+       * a throttle, and the difference is the whole bug.
+       *
+       * The throttle it replaces was leading-edge only: it picked, then
+       * DISCARDED every mousemove for the next 90 ms. Sweep across a dense
+       * layer and come to rest inside that window — which is most sweeps, 90 ms
+       * is a long time — and the last move is thrown away, no further mousemove
+       * ever fires because the cursor has stopped, and the card goes on
+       * describing whatever the last pick happened to land on. That is the
+       * card that sticks: not a slow pick, a pick that never happened.
+       *
+       * Waiting for rest also costs far less. Picking on a timer meant up to
+       * eleven picks a second for as long as the cursor sat over the canvas,
+       * each one a full offscreen re-render of the scene and a synchronous
+       * readback that stalls the frame. Pauses are the only moments anybody is
+       * reading anyway.
+       */
+      const REST_MS = 70;
+      /**
+       * The longest a card may be withheld from someone who is still moving.
+       *
+       * A pure debounce never fires while the cursor keeps moving, and people
+       * do scan a dense layer with a slow continuous drift rather than a series
+       * of stops. Without a ceiling that reads as the hover being broken. With
+       * one, a sweep still gets a card about four times a second — a third of
+       * what the old timer cost — and a pause gets one straight away.
+       */
+      const MAX_WAIT_MS = 250;
+      /**
+       * How far the cursor may drift before the card on screen is simply wrong.
+       *
+       * Checked on the mousemove itself, with no pick: the cheapest way to fix
+       * a stale card is to notice the cursor has left the thing it describes
+       * and take it down immediately, rather than wait to find out what
+       * replaced it.
+       */
+      const MOVE_TOLERANCE_PX = 14;
+      /** Re-pick cadence while the globe turns under a cursor that is holding still. */
+      const FOLLOW_MS = 220;
+      /** The same, when no card is up — a late discovery costs nothing. */
+      const IDLE_FOLLOW_MS = 600;
+
+      let restTimer = 0;
       let lastPickAt = 0;
       let lx = 0;
       let ly = 0;
+      let pickedX = 0;
+      let pickedY = 0;
       let overCanvas = false;
+      let atRest = false;
+      let showing: Picked | null = null;
 
       /** One pick at the last known cursor position, and report it. */
       const pickNow = () => {
         lastPickAt = performance.now();
+        pickedX = lx;
+        pickedY = ly;
         const picked = scene.pick(new Cartesian2(lx, ly));
         const id = picked?.id;
-        const hit =
+        showing =
           id && typeof id === "object" && ("point" in id || "route" in id)
             ? (id as Picked)
             : null;
-        cb(hit, lx, ly);
+        cb(showing, lx, ly);
       };
 
-      const schedule = () => {
-        if (queued) return;
-        queued = true;
-        requestAnimationFrame(() => {
-          queued = false;
-          // Navigating, not inspecting: drop the tooltip and skip the pick.
-          if (isNavigating()) {
-            cb(null, lx, ly);
-            return;
-          }
-          if (overCanvas) pickNow();
-        });
+      const clearCard = () => {
+        if (!showing) return;
+        showing = null;
+        cb(null, lx, ly);
+      };
+
+      const waitForRest = () => {
+        atRest = false;
+        clearTimeout(restTimer);
+        restTimer = window.setTimeout(() => {
+          atRest = true;
+          if (overCanvas && !isNavigating()) pickNow();
+        }, REST_MS);
       };
 
       scene.canvas.addEventListener("mouseenter", () => {
@@ -1474,7 +1554,9 @@ export function createScene(container: HTMLElement): Scene {
       });
       scene.canvas.addEventListener("mouseleave", () => {
         overCanvas = false;
-        cb(null, lx, ly);
+        atRest = false;
+        clearTimeout(restTimer);
+        clearCard();
       });
 
       scene.canvas.addEventListener(
@@ -1484,8 +1566,27 @@ export function createScene(container: HTMLElement): Scene {
           lx = ev.offsetX;
           ly = ev.offsetY;
           overCanvas = true;
-          if (performance.now() - lastPickAt < PICK_INTERVAL_MS) return;
-          schedule();
+
+          if (showing) {
+            const dx = lx - pickedX;
+            const dy = ly - pickedY;
+            if (dx * dx + dy * dy > MOVE_TOLERANCE_PX * MOVE_TOLERANCE_PX) {
+              // Walked off it. Down at once — no pick, no wait.
+              clearCard();
+            } else {
+              // Still on it, just jittering: follow the cursor without a pick.
+              cb(showing, lx, ly);
+            }
+          }
+          // Still moving, but it has been long enough: pick anyway.
+          if (!isNavigating() && performance.now() - lastPickAt >= MAX_WAIT_MS) {
+            clearTimeout(restTimer);
+            atRest = false;
+            pickNow();
+            waitForRest();
+            return;
+          }
+          waitForRest();
         },
         { passive: true },
       );
@@ -1494,19 +1595,24 @@ export function createScene(container: HTMLElement): Scene {
        * RE-PICK WHEN THE WORLD MOVES UNDER A STATIONARY CURSOR.
        *
        * mousemove does not fire when the camera moves and the mouse does not,
-       * so after a rotate or a zoom the tooltip went on describing whatever
-       * had been under the pointer BEFORE the globe turned — a stale panel
-       * that only cleared when the mouse was jiggled. Following the camera
-       * fixes that: once navigation settles, pick again where the cursor
-       * actually is, and show whatever is there now, or nothing.
+       * so after a rotate — or during the idle spin, which never stops — the
+       * card went on describing whatever had been under the pointer before the
+       * globe turned, and only cleared when the mouse was jiggled.
+       *
+       * Only while the cursor is AT REST, and slower when no card is up: a card
+       * that is already wrong needs correcting promptly, but when nothing is
+       * showing there is nothing stale to fix and a mark rotating into view can
+       * wait. Without that split this listener picked on its timer forever,
+       * whether or not the viewer was hovering anything at all.
        */
       let lastPickEye = Cartesian3.clone(scene.camera.positionWC, new Cartesian3());
       scene.preRender.addEventListener(() => {
-        if (!overCanvas || isNavigating()) return;
+        if (!overCanvas || !atRest || isNavigating()) return;
+        const due = showing ? FOLLOW_MS : IDLE_FOLLOW_MS;
+        if (performance.now() - lastPickAt < due) return;
         if (Cartesian3.equals(scene.camera.positionWC, lastPickEye)) return;
-        if (performance.now() - lastPickAt < PICK_INTERVAL_MS) return;
         Cartesian3.clone(scene.camera.positionWC, lastPickEye);
-        schedule();
+        pickNow();
       });
     },
   };
