@@ -1030,12 +1030,21 @@ function seriesRows(source: string, p: Point): string {
  */
 function describe(hit: Picked, limit: number): string {
   if (hit.route) {
+    /**
+     * A ROUTE IS NOT ALWAYS A CABLE, and for a while this said it was.
+     *
+     * This branch was written when submarine cables were the only line
+     * geometry on the globe, and it hard-coded their name. Hovering a SIGMET
+     * hazard area, a TFR ring or the Ukraine front line therefore announced
+     * "Submarine cable" — confidently, in the layer's own styling, and wrong.
+     * The layer knows its own name; ask it.
+     */
     const r = hit.route;
     const segs = r.segments.length;
     return `
       <div class="ttitle">${esc(r.label || r.id)}</div>
-      <div class="tkind">Submarine cable</div>
-      <div class="tcoord">${segs} segment${segs === 1 ? "" : "s"}</div>
+      <div class="tkind">${esc(symbolFor(hit.source).label)}</div>
+      <div class="tcoord">outline · ${segs} segment${segs === 1 ? "" : "s"}</div>
       ${propRows(r.props, limit)}`;
   }
   const p = hit.point;

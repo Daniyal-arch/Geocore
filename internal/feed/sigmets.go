@@ -268,7 +268,13 @@ func sigmetPoints(raw sigmetRaw, scope string) []sigmetShape {
 		name = "Hazard"
 	}
 	if q := qualifierNames[strings.ToUpper(strings.TrimSpace(raw.Qual))]; q != "" {
-		name = upperFirst(q) + " " + strings.ToLower(name)
+		// ONLY IF IT IS NOT ALREADY SAYING IT. The hazard names below already
+		// carry an intensity for the codes that only ever arrive severe —
+		// "Severe turbulence", "Severe icing" — and blindly prefixing the
+		// qualifier produced "Severe severe turbulence" on the live globe.
+		if !strings.Contains(strings.ToLower(name), q) {
+			name = upperFirst(q) + " " + strings.ToLower(name)
+		}
 	}
 
 	region := strings.TrimSpace(raw.FIRName)
@@ -366,10 +372,18 @@ func sigmetPoints(raw sigmetRaw, scope string) []sigmetShape {
 		out = append(out, sigmetShape{
 			pt: pt,
 			rt: &Route{
-				ID:       id,
-				Label:    label,
+				ID:    id,
+				Label: label,
+				// THE OUTLINE CARRIES WHAT THE MARK CARRIES.
+				//
+				// It used to carry {hazard, scope} and nothing else, on the
+				// assumption that anyone wanting detail would hover the mark at
+				// the centre. On a globe that is exactly backwards: the outline
+				// is the big target and the mark is a dot inside it, so the
+				// shape is what a cursor actually lands on — and it answered
+				// with two fields and no altitude, no validity, no text.
 				Segments: closedRing(ring),
-				Props:    map[string]any{"hazard": hazard, "scope": scope},
+				Props:    areaProps,
 			},
 		})
 	}

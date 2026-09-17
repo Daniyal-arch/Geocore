@@ -44,6 +44,9 @@ import {
   Occluder,
   PointPrimitiveCollection,
   PolylineCollection,
+  PolygonGeometry,
+  PolygonHierarchy,
+  PerInstanceColorAppearance,
   PolylineColorAppearance,
   PolylineGeometry,
   Primitive,
@@ -1304,10 +1307,12 @@ export function createScene(container: HTMLElement): Scene {
       }
 
       const core: GeometryInstance[] = [];
+      const fills: GeometryInstance[] = [];
       // A route with no colour of its own takes the layer's. Cables carry
       // TeleGeography's own palette; a hazard area has no upstream colour and
       // should match the mark at its centre rather than borrow the cables' blue.
-      const layerColor = Color.fromBytes(...(symbolFor(source).color ?? [125, 211, 252]), 255);
+      const base = symbolFor(source).color ?? [125, 211, 252];
+      const layerColor = Color.fromBytes(...base, 255);
 
       for (const route of list) {
         const css = String(route.props?.color ?? "");
@@ -1319,6 +1324,75 @@ export function createScene(container: HTMLElement): Scene {
           color = layerColor;
         }
         if (!color) color = layerColor;
+
+        /**
+         * AN OUTLINE IS CATEGORISED LIKE A MARK, because it is the same claim.
+         *
+         * Every hazard area was drawn in one flat layer colour, so volcanic
+         * ash closing an airspace looked exactly like moderate turbulence, and
+         * a liberated district looked exactly like an occupied one. The mark at
+         * the centre was already coloured by category and the outline around it
+         * was not, which made the shape the less informative half of the pair.
+         *
+         * colorFor wants a Point; a Route is not one, but it carries the same
+         * props, so it is handed a stand-in. That also means the viewer's own
+         * colour-by choice reaches the outlines for free.
+         */
+        if (!css) {
+          const asPoint = {
+            id: route.id,
+            lat: 0,
+            lon: 0,
+            time: "",
+            props: route.props,
+          } as unknown as Point;
+          color = Color.fromBytes(...colorFor(source, asPoint, base), 255);
+        }
+
+        /**
+         * AN AREA IS FILLED, NOT JUST OUTLINED.
+         *
+         * A ring of thin line is a shape you have to trace to read, and at
+         * globe distance a 5 NM restriction is a dot of outline with nothing
+         * inside it. A translucent wash says "this region" at a glance, which
+         * is the entire content of a SIGMET or a TFR.
+         *
+         * Only a single closed ring is filled. Segments that were split at the
+         * antimeridian are no longer a ring, and handing Cesium an open path as
+         * a polygon fills whatever it decides the interior is — usually most of
+         * the hemisphere. Those keep their outline and go unfilled, which is
+         * the honest degradation.
+         */
+        if (route.segments.length === 1 && route.segments[0].length >= 4) {
+          const ring = route.segments[0];
+          const first = ring[0];
+          const last = ring[ring.length - 1];
+          if (first[0] === last[0] && first[1] === last[1]) {
+            const flat: number[] = [];
+            // Drop the repeated closing vertex: PolygonGeometry closes itself,
+            // and a duplicate final point makes it degenerate.
+            for (let i = 0; i < ring.length - 1; i++) {
+              flat.push(ring[i][0], ring[i][1]);
+            }
+            fills.push(
+              new GeometryInstance({
+                geometry: new PolygonGeometry({
+                  polygonHierarchy: new PolygonHierarchy(
+                    Cartesian3.fromDegreesArray(flat),
+                  ),
+                  height: ROUTE_HEIGHT - 50,
+                  vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+                }),
+                attributes: {
+                  color: ColorGeometryInstanceAttribute.fromColor(
+                    Color.fromBytes(color.red * 255, color.green * 255, color.blue * 255, 46),
+                  ),
+                },
+                id: { source, route },
+              }),
+            );
+          }
+        }
 
         for (const seg of route.segments) {
           if (seg.length < 2) continue;
@@ -1361,6 +1435,24 @@ export function createScene(container: HTMLElement): Scene {
           }),
         ) as Primitive,
       ];
+      // The wash goes in as its own primitive so it can be translucent while
+      // the outline above it stays solid. Added after, so it draws over the
+      // imagery and under nothing that matters.
+      if (fills.length) {
+        prims.push(
+          scene.primitives.add(
+            new Primitive({
+              geometryInstances: fills,
+              appearance: new PerInstanceColorAppearance({
+                translucent: true,
+                closed: false,
+                flat: true,
+              }),
+              asynchronous: true,
+            }),
+          ) as Primitive,
+        );
+      }
       routePrimitives.set(source, prims);
     }
   }
