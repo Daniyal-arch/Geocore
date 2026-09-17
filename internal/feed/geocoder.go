@@ -68,12 +68,34 @@ type geocoder struct {
 
 	mu      sync.Mutex
 	table   map[string]geoEntry
-	last    time.Time // last request, for the rate limit
 	dirty   bool
 	pending int // resolves since the last save
 }
 
+// ONE GEOCODER PER FILE, FOR THE WHOLE PROCESS.
+//
+// Seven sources call newGeocoder, and FOUR of them ask for the same file —
+// radar, ransomware, unhcr and who all want radar-countries.json, because a
+// country table is a country table. Handing each of them its own object meant
+// each loaded its own copy of the table, resolved the same names separately,
+// and then called save(), which marshals THAT object's table over the whole
+// file. Last writer wins: every country the WHO feed had learned was erased
+// the next time the Radar feed saved, and then learned again from scratch,
+// forever.
+//
+// Sharing the instance fixes the clobbering and the duplicated lookups in one
+// step — a name resolved for one source is immediately known to the others.
+var (
+	geocodersMu sync.Mutex
+	geocoders   = map[string]*geocoder{}
+)
+
 func newGeocoder(file string) *geocoder {
+	geocodersMu.Lock()
+	defer geocodersMu.Unlock()
+	if g, ok := geocoders[file]; ok {
+		return g
+	}
 	g := &geocoder{
 		file:   file,
 		client: NewClient(30 * time.Second),
@@ -82,6 +104,7 @@ func newGeocoder(file string) *geocoder {
 	if b, _, ok := loadCache(file); ok {
 		_ = json.Unmarshal(b, &g.table)
 	}
+	geocoders[file] = g
 	return g
 }
 
@@ -287,11 +310,30 @@ func (g *geocoder) query(ctx context.Context, name, cc string) (geoLoc, bool, er
 }
 
 // throttle enforces the one-request-per-second rule across every caller.
+// THE RATE LIMIT IS PER APPLICATION, NOT PER COMPONENT.
+//
+// Nominatim's usage policy allows one request per second from an application,
+// and it means the application — they see one IP and one user agent, and they
+// do not care how many goroutines it has. This timestamp used to live on the
+// geocoder struct, so each instance politely waited 1.1 s since ITS OWN last
+// request while knowing nothing about the other six. Seven components
+// resolving at once could put six or seven requests a second on a service that
+// permits one, which is how an application gets blocked rather than throttled.
+//
+// Process-wide, so the gap is the gap.
+var (
+	nominatimMu   sync.Mutex
+	nominatimLast time.Time
+)
+
 func (g *geocoder) throttle(ctx context.Context) {
-	g.mu.Lock()
-	wait := nominatimGap - time.Since(g.last)
-	g.last = time.Now().Add(max(0, wait))
-	g.mu.Unlock()
+	nominatimMu.Lock()
+	wait := nominatimGap - time.Since(nominatimLast)
+	if wait < 0 {
+		wait = 0
+	}
+	nominatimLast = time.Now().Add(wait)
+	nominatimMu.Unlock()
 	if wait > 0 {
 		select {
 		case <-ctx.Done():
