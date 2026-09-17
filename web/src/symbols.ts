@@ -551,6 +551,54 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [248, 113, 113],
     label: "Volcano alerts",
   },
+  space_weather: {
+    group: "space",
+    gauges: true,
+    desk: "Space weather",
+    defaultOn: true,
+    // Vestigial for a gauge source — it is read on the desk and never drawn —
+    // but the Symbol interface requires an icon that exists.
+    icon: "zap",
+    size: 20,
+    // Violet rather than aurora green. The same storm drives both, and the
+    // desk strip must not be mistaken for the map layer that draws it.
+    color: [216, 180, 254],
+    label: "Space weather",
+  },
+  censorship: {
+    group: "cyber",
+    // Two values: confirmed blocking, and apps unreachable. That split IS the
+    // legend worth having — it says what evidence each mark rests on.
+    categoryProp: "kind",
+    defaultOn: true,
+    // Shares eye-off with tor_exits, which is unavoidable — every icon in the
+    // set is already spoken for. They read apart anyway: tor_exits is a dense
+    // default-off 16px purple layer, this is 24px rose and on by default.
+    // wifi-off was deliberately refused: that is internet_outages, and "the
+    // network is down" is the exact claim this layer is NOT making.
+    icon: "eye-off",
+    size: 24,
+    color: [244, 63, 94],
+    label: "Internet censorship",
+  },
+  ukraine_frontline: {
+    group: "conflict",
+    // Categorised by CATEGORY rather than status: category is on all 513
+    // points, status only on the 172 that are front-line zones, so colouring
+    // by status would leave two thirds of the layer uncategorised.
+    categoryProp: "category",
+    defaultOn: true,
+    // 513 marks, 489 of them inside one country. Icons at that density over
+    // one oblast are a smear; dots are readable.
+    dense: true,
+    icon: "shield-alert",
+    size: 22,
+    // Deliberately not the triangle-alert red used by ukraine_air_alerts and
+    // ucdp_conflict, which overlap this layer geographically — three red
+    // triangles over Donetsk would read as one dataset drawn three times.
+    color: [248, 113, 113],
+    label: "Ukraine front line",
+  },
   tsunami: {
     group: "hazards",
     categoryProp: "level",
@@ -1109,6 +1157,36 @@ export function rangeFor(source: string, p: Point): number {
     case "usgs_volcano_alerts":
       // A handful at a time, and every one of them is news. Always visible.
       return RANGE.ALWAYS;
+
+    case "censorship": {
+      // SIGNIFICANCE IS THE RATE, NOT THE COUNT. Spain logs 606 confirmed
+      // blocks and Cuba 8 — but that is 0.46 per thousand measurements against
+      // 8.96, because a raw count mostly measures how many volunteers ran a
+      // probe there. Apps outrank both: a country where Signal and Telegram
+      // simply do not answer is the headline from anywhere.
+      if (p.props?.apps_unreachable) return RANGE.ALWAYS;
+      const rate = Number(p.props?.confirmed_per_1k ?? 0);
+      if (rate >= 5) return RANGE.ALWAYS;
+      if (rate >= 1) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
+
+    case "ukraine_frontline": {
+      // THE LINE IS THE LAYER. 276 of the 513 points are unit markers, and
+      // drawn from orbit they bury the zones they sit along — they are context
+      // once you have zoomed to the oblast, not a headline. Attack directions
+      // are the part that changed today, so they arrive a step before the
+      // zones do.
+      const c = String(p.props?.category ?? "");
+      if (c === "frontline") {
+        return String(p.props?.status ?? "") === "attack_direction"
+          ? RANGE.ALWAYS
+          : RANGE.CONTINENTAL;
+      }
+      if (c === "occupied_territory") return RANGE.ALWAYS;
+      if (c === "airbase") return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
 
     case "tsunami": {
       // Two marks in the world, and when one of them says warning it is the

@@ -69,11 +69,25 @@ type vessel struct {
 	callSign    string
 	destination string
 	lengthM     int
+	// THE IMO NUMBER, which AIS has been sending all along and this file threw
+	// away. Unlike the MMSI — which is reassigned when a ship changes flag, and
+	// changing flag is exactly what an evading vessel does — the IMO is issued
+	// once and stays with the hull for its life. That permanence is what makes
+	// it the key the sanctions index can be trusted against.
+	imo int
 }
 
 type Vessels struct {
 	key string
 	log *slog.Logger
+
+	// THE SANCTIONS INDEX, consulted as points are built.
+	//
+	// It lives here rather than being its own layer because a designation has
+	// no position: it is a fact about a hull, and the only place it can be
+	// drawn is on the hull's own mark. See sanctions.go.
+	sanctions     *SanctionsList
+	sanctionsOnce sync.Once
 
 	mu      sync.RWMutex
 	ships   map[uint32]*vessel
@@ -88,9 +102,10 @@ func NewVessels(key string, log *slog.Logger) Source {
 		return nil
 	}
 	return &Vessels{
-		key:   key,
-		log:   log.With("source", "ais_vessels"),
-		ships: make(map[uint32]*vessel, 4096),
+		key:       key,
+		log:       log.With("source", "ais_vessels"),
+		ships:     make(map[uint32]*vessel, 4096),
+		sanctions: NewSanctionsList(),
 	}
 }
 
@@ -244,6 +259,7 @@ func (v *Vessels) stream(ctx context.Context) error {
 			v.mu.Lock()
 			if existing, ok := v.ships[mmsi]; ok {
 				existing.shipType = sd.Type
+				existing.imo = sd.ImoNumber
 				existing.callSign = strings.TrimSpace(sd.CallSign)
 				existing.destination = strings.TrimSpace(sd.Destination)
 				// Dimension A+B is bow-to-stern: the overall length in metres.
@@ -371,6 +387,30 @@ func aisTime(s string) time.Time {
 
 // Fetch returns a snapshot of the current fleet. It performs no I/O.
 func (v *Vessels) Fetch(ctx context.Context) ([]Point, error) {
+	// THE SANCTIONS LIST LOADS ONCE, IN THE BACKGROUND, AND NEVER BLOCKS THIS.
+	//
+	// Fetch is called every fifteen seconds and is documented as performing no
+	// I/O — it is a snapshot of memory the stream is filling. The OFAC file is
+	// twenty-two megabytes decompressed and takes half a minute on a cold
+	// start, so loading it inline would stall the vessel layer for its first
+	// poll and break that promise.
+	//
+	// Started in a goroutine instead, with its own lifetime: until it lands,
+	// Match simply finds nothing and vessels draw unannotated, which is the
+	// right failure — an unflagged ship is a missing annotation, whereas a
+	// blocked layer is a missing layer. The list is cached for twenty hours,
+	// so this is slow exactly once.
+	v.sanctionsOnce.Do(func() {
+		go func() {
+			if err := v.sanctions.Refresh(context.Background()); err != nil {
+				v.log.Warn("sanctions list unavailable; vessels will draw unflagged", "err", err)
+				return
+			}
+			total, withIMO := v.sanctions.Count()
+			v.log.Info("sanctions list loaded", "vessels", total, "with_imo", withIMO)
+		}()
+	})
+
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 
@@ -418,10 +458,48 @@ func (v *Vessels) Fetch(ctx context.Context) ([]Point, error) {
 		if s.lengthM > 0 {
 			props["length_m"] = s.lengthM
 		}
+		if s.imo > 0 {
+			props["imo"] = s.imo
+		}
 
 		name := s.name
 		if name == "" {
 			name = fmt.Sprintf("MMSI %d", s.mmsi)
+		}
+
+		// THE JOIN. Both halves were already public and neither is worth much
+		// alone: a sanctions list is a spreadsheet, and an AIS feed is nine
+		// thousand anonymous dots. Together they say which designated ships are
+		// moving, and where.
+		//
+		// AN IMO MATCH AND A NAME MATCH ARE NOT THE SAME CLAIM, so they are not
+		// published as the same claim. An IMO number is unique and permanent;
+		// a vessel name is neither, and several innocent ships share a name
+		// with a designated one. The exact flag carries that distinction to the
+		// reader instead of quietly asserting a hull is sanctioned because its
+		// name looked familiar.
+		if hit, exact := v.sanctions.Match(s.imo, s.name); hit != nil {
+			props["sanctioned"] = true
+			props["sanctioned_exact"] = exact
+			props["sanction_programs"] = hit.Programs
+			props["sanction_match"] = map[string]any{
+				"name": hit.Name,
+				"imo":  hit.IMO,
+				"flag": hit.Flag,
+				"type": hit.Type,
+			}
+			if hit.Owner != "" {
+				props["sanction_owner"] = hit.Owner
+			}
+			// Former names are the evasion: a designated ship is re-registered
+			// under a new one. Showing them is how a reader sees that the
+			// vessel calling itself X today was Y when it was listed.
+			if len(hit.AKA) > 0 {
+				props["sanction_aka"] = hit.AKA
+			}
+			if exact {
+				name = "⚠ " + name
+			}
 		}
 
 		points = append(points, Point{

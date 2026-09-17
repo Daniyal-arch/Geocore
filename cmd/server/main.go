@@ -134,6 +134,11 @@ func main() {
 	reg.Add(feed.NewPorts())                                     // World Port Index, embedded (NGA, public domain)
 	reg.Add(feed.NewTraffic(os.Getenv("TOMTOM_API_KEY")))        // traffic, on demand only
 
+	// Round 9 — keyless, verified live 2026-09-17.
+	reg.Add(feed.NewDeepState())    // Ukraine front line, 30 min (DeepStateMap — volunteer OSINT, points + outlines)
+	reg.Add(feed.NewSpaceWeather()) // space weather gauges, 5 min (NOAA SWPC — Kp, solar wind, storm alerts; desk, no marks)
+	reg.Add(feed.NewCensorship())   // internet censorship by country, 1 h (OONI, 7-day confirmed blocking + app reachability)
+
 	// Round 8 — keyless, verified live 2026-09-16.
 	reg.Add(feed.NewTsunami())      // tsunami messages, 2 min  (NTWC + PTWC Atom, both basins)
 	reg.Add(feed.NewStormReports()) // storm reports, 10 min    (NOAA SPC; US only, ground truth)
