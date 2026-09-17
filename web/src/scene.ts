@@ -1381,11 +1381,18 @@ export function createScene(container: HTMLElement): Scene {
                     Cartesian3.fromDegreesArray(flat),
                   ),
                   height: ROUTE_HEIGHT - 50,
-                  vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
+                  // FLAT_VERTEX_FORMAT, matching the flat appearance below.
+                  // The lit VERTEX_FORMAT asks for normals the flat shader
+                  // never reads, and the mismatch draws nothing at all —
+                  // silently, with the primitive present and empty.
+                  vertexFormat: PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
                 }),
                 attributes: {
+                  // fromAlpha rather than rebuilding the colour from bytes:
+                  // Cesium stores components as 0-1 floats, so multiplying them
+                  // back up by 255 is a conversion waiting to be got wrong.
                   color: ColorGeometryInstanceAttribute.fromColor(
-                    Color.fromBytes(color.red * 255, color.green * 255, color.blue * 255, 46),
+                    Color.fromAlpha(color, 0.18),
                   ),
                 },
                 id: { source, route },

@@ -1475,15 +1475,33 @@ async function refresh() {
     const wanted = state.sources.filter((s) => TRAIL_SOURCES.includes(s));
     const due = dueSources();
 
-    // Routes are fetched once. They belong to 24-hour catalogue layers and are
-    // by far the heaviest single payload here — 728 cables, 14,205 vertices.
+    /**
+     * ROUTES FOLLOW THEIR SOURCE'S CADENCE, like every other payload.
+     *
+     * They used to be fetched exactly once per page load and never again, and
+     * the comment here said so approvingly. That was right while submarine
+     * cables were the only line geometry on the globe: a cable catalogue is
+     * static and enormous, 728 routes and 14,205 vertices, and re-pulling it
+     * on a loop would be pure waste.
+     *
+     * It is wrong for a hazard. A SIGMET is reissued every ten minutes, a
+     * flight restriction every fifteen, the front line every thirty — so
+     * fetch-once pinned whatever was open when the tab loaded and kept drawing
+     * it after the storm had passed and the restriction had lapsed. A stale
+     * area is a worse claim than no area, and this one had no expiry at all.
+     *
+     * dueSources already knows each feed's interval; routes ride on the same
+     * answer, so a cable layer is still pulled once and a SIGMET keeps up.
+     */
     const routeWanted = state.sources.filter(
-      (s) => ROUTE_SOURCES.includes(s) && !state.routes.has(s),
+      (s) => ROUTE_SOURCES.includes(s) && (!state.routes.has(s) || due.includes(s)),
     );
     if (routeWanted.length) {
       const r = await getAllRoutes(routeWanted);
       for (const [src, list] of r) state.routes.set(src, list);
-      // Geometry is built once here, not on the refresh loop.
+      // setRoutes compares a signature over the route ids and rebuilds only
+      // when the set actually changed, so calling it on the loop costs nothing
+      // for a catalogue that has not moved.
       scene.setRoutes(r);
     }
     const [pts, trails] = await Promise.all([
