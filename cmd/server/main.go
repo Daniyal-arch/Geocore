@@ -141,6 +141,7 @@ func main() {
 	reg.Add(feed.NewFeltReports())  // felt earthquakes, 5 min (EMSC testimonies — ranked by who felt it, not by magnitude)
 	reg.Add(feed.NewBotnet())       // live botnet hosts, 1 h (URLhaus online payloads + Feodo C2)
 	reg.Add(feed.NewTFR())          // US flight restrictions, 15 min (FAA; VIP rings reveal head-of-state movement)
+	reg.Add(feed.NewWaterLevels())  // storm surge, 20 min (NOAA CO-OPS tide gauges — observed minus predicted)
 
 	// Round 8 — keyless, verified live 2026-09-16.
 	reg.Add(feed.NewTsunami())      // tsunami messages, 2 min  (NTWC + PTWC Atom, both basins)

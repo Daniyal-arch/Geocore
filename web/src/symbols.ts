@@ -621,6 +621,20 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [251, 146, 60],
     label: "Flight restrictions (US)",
   },
+  water_levels: {
+    group: "sea",
+    categoryProp: "surge_state",
+    // Not dense — 58 gauges, and the point is reading the number at one.
+    // Not defaultOn — on a calm day this is 45 dots saying "near prediction".
+    // It earns the globe during a landfall, and the range rule below is what
+    // surfaces it then without shouting the rest of the time.
+    icon: "droplets",
+    size: 18,
+    // Teal, away from the buoys' sky blue next door: NDBC is offshore wave
+    // height, this is water level against a surveyed datum at a pier.
+    color: [45, 212, 191],
+    label: "Storm surge (tide gauges)",
+  },
   ukraine_frontline: {
     group: "conflict",
     // Categorised by CATEGORY rather than status: category is on all 513
@@ -1249,6 +1263,17 @@ export function rangeFor(source: string, p: Point): number {
       // is context once you are already looking at the city.
       if (Number(p.props?.extent_nm ?? 0) >= 10) return RANGE.CONTINENTAL;
       return RANGE.REGIONAL;
+    }
+
+    case "water_levels": {
+      // SIGNED BOTH WAYS. A metre of missing water grounds ships at the dock
+      // just as surely as a metre of extra water floods the street behind
+      // them, so the magnitude is what matters and the sign is not.
+      const surge = Math.abs(Number(p.props?.surge_m ?? 0));
+      if (surge >= 1.0) return RANGE.ALWAYS;
+      if (surge >= 0.5) return RANGE.CONTINENTAL;
+      if (surge >= 0.25) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
     }
 
     case "ukraine_frontline": {

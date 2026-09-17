@@ -86,8 +86,12 @@ type Vessels struct {
 	// It lives here rather than being its own layer because a designation has
 	// no position: it is a fact about a hull, and the only place it can be
 	// drawn is on the hull's own mark. See sanctions.go.
-	sanctions     *SanctionsList
-	sanctionsOnce sync.Once
+	sanctions *SanctionsList
+	// Guards the loader: one attempt in flight at a time, and a floor on how
+	// often a failed attempt is retried. See loadSanctions.
+	sanctionsMu   sync.Mutex
+	sanctionsBusy bool
+	sanctionsTry  time.Time
 
 	mu      sync.RWMutex
 	ships   map[uint32]*vessel
@@ -385,6 +389,49 @@ func aisTime(s string) time.Time {
 	return time.Now().UTC()
 }
 
+// How long to wait before trying the sanctions list again after a failure.
+//
+// Long enough not to hammer a 22 MB download, short enough that a process
+// which started during a network blip is not crippled for the rest of its
+// life.
+const sanctionsRetryAfter = 10 * time.Minute
+
+// loadSanctions brings the index up, in the background, and KEEPS TRYING.
+//
+// This was a sync.Once, and that was wrong in a way that only showed on the
+// real server: the first attempt timed out reading the body, the Once was
+// spent, and every vessel drew unflagged for the rest of the process — a
+// permanent loss of the feature caused by one transient failure. A Once is for
+// work that cannot fail. This can, so it retries.
+//
+// Never blocks Fetch, which is documented as performing no I/O.
+func (v *Vessels) loadSanctions() {
+	v.sanctionsMu.Lock()
+	if v.sanctions == nil || v.sanctions.Loaded() || v.sanctionsBusy ||
+		time.Since(v.sanctionsTry) < sanctionsRetryAfter {
+		v.sanctionsMu.Unlock()
+		return
+	}
+	v.sanctionsBusy = true
+	v.sanctionsTry = time.Now()
+	v.sanctionsMu.Unlock()
+
+	go func() {
+		defer func() {
+			v.sanctionsMu.Lock()
+			v.sanctionsBusy = false
+			v.sanctionsMu.Unlock()
+		}()
+		if err := v.sanctions.Refresh(context.Background()); err != nil {
+			v.log.Warn("sanctions list unavailable; vessels draw unflagged until the next try",
+				"err", err, "retry_in", sanctionsRetryAfter)
+			return
+		}
+		total, withIMO := v.sanctions.Count()
+		v.log.Info("sanctions list loaded", "vessels", total, "with_imo", withIMO)
+	}()
+}
+
 // Fetch returns a snapshot of the current fleet. It performs no I/O.
 func (v *Vessels) Fetch(ctx context.Context) ([]Point, error) {
 	// THE SANCTIONS LIST LOADS ONCE, IN THE BACKGROUND, AND NEVER BLOCKS THIS.
@@ -400,16 +447,7 @@ func (v *Vessels) Fetch(ctx context.Context) ([]Point, error) {
 	// right failure — an unflagged ship is a missing annotation, whereas a
 	// blocked layer is a missing layer. The list is cached for twenty hours,
 	// so this is slow exactly once.
-	v.sanctionsOnce.Do(func() {
-		go func() {
-			if err := v.sanctions.Refresh(context.Background()); err != nil {
-				v.log.Warn("sanctions list unavailable; vessels will draw unflagged", "err", err)
-				return
-			}
-			total, withIMO := v.sanctions.Count()
-			v.log.Info("sanctions list loaded", "vessels", total, "with_imo", withIMO)
-		}()
-	})
+	v.loadSanctions()
 
 	v.mu.RLock()
 	defer v.mu.RUnlock()

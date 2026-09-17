@@ -75,7 +75,15 @@ type SanctionsList struct {
 
 func NewSanctionsList() *SanctionsList {
 	return &SanctionsList{
-		client: NewClient(120 * time.Second),
+		// TEN MINUTES, FOR ONE REQUEST, DELIBERATELY.
+		//
+		// http.Client.Timeout covers the whole exchange INCLUDING the body
+		// read, and this body is 22 MB. Two minutes was ample in isolation —
+		// the first live test pulled it in 33 seconds — and failed on the real
+		// server, which starts fifty-eight pollers at once and had read 86 KB
+		// when the clock ran out. A timeout that only holds when nothing else
+		// is happening is not a timeout, it is a race.
+		client: NewClient(10 * time.Minute),
 		byIMO:  map[int]*SanctionedVessel{},
 		byName: map[string]*SanctionedVessel{},
 	}
