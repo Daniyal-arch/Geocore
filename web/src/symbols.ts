@@ -606,6 +606,21 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [244, 114, 182],
     label: "Live botnet hosts",
   },
+  faa_tfr: {
+    group: "air",
+    categoryProp: "type",
+    defaultOn: true,
+    // Not dense: ~98 marks, and each is a government closing a piece of sky.
+    // The tower glyph says "airspace authority", which is what a TFR is, and
+    // keeps it apart from the aircraft layers above and the weather areas
+    // beside it.
+    icon: "tower-control",
+    size: 22,
+    // Amber. A restriction is a prohibition, not a disaster — it must not read
+    // as a hazard red, and it must not read as an air blue either.
+    color: [251, 146, 60],
+    label: "Flight restrictions (US)",
+  },
   ukraine_frontline: {
     group: "conflict",
     // Categorised by CATEGORY rather than status: category is on all 513
@@ -1219,6 +1234,20 @@ export function rangeFor(source: string, p: Point): number {
       const hosts = Number(p.props?.hosts ?? 0);
       if (hosts >= 10) return RANGE.ALWAYS;
       if (hosts >= 3) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
+
+    case "faa_tfr": {
+      // A 30 NM ring around a head of state is the highest-signal mark on this
+      // globe, and it appears in public data BEFORE the movement happens. A
+      // launch corridor is the same kind of announcement.
+      const kind = String(p.props?.type ?? "");
+      if (kind === "vip" || kind === "space") return RANGE.ALWAYS;
+      // Firefighting airspace is a live wildfire operation, not a formality.
+      if (kind === "hazards") return RANGE.CONTINENTAL;
+      // The rest by size: a 30 NM ring is a place, a 1 NM ring over a stadium
+      // is context once you are already looking at the city.
+      if (Number(p.props?.extent_nm ?? 0) >= 10) return RANGE.CONTINENTAL;
       return RANGE.REGIONAL;
     }
 

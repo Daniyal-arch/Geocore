@@ -217,7 +217,25 @@ export async function getAllRoutes(sources: string[]): Promise<Map<string, Route
 }
 
 /** Feeds that carry line geometry — must match the Router implementers in Go. */
-export const ROUTE_SOURCES = ["submarine_cables"];
+/**
+ * Feeds whose line geometry the client fetches.
+ *
+ * THIS LIST IS THE WHOLE MECHANISM, and a source implementing FetchRoutes
+ * while missing from it publishes outlines nobody ever asks for. Both sigmets
+ * and the Ukraine front line shipped that way: the server was serving 139 and
+ * 116 outlines respectively, /feeds/<source>/routes answered correctly, and
+ * the globe drew none of them, silently and with no error anywhere.
+ *
+ * For an area layer the shape IS the claim — a SIGMET is a region, a TFR is a
+ * ring, a front line is a line — so a mark at the centre without its outline
+ * is the least useful half of the answer.
+ */
+export const ROUTE_SOURCES = [
+  "submarine_cables",
+  "sigmets",
+  "ukraine_frontline",
+  "faa_tfr",
+];
 
 /** Feeds whose objects move — must match TrailSources in the Go store. */
 export const TRAIL_SOURCES = ["adsb_military", "satellites", "ais_vessels"];
