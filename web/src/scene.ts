@@ -1391,8 +1391,14 @@ export function createScene(container: HTMLElement): Scene {
                   // fromAlpha rather than rebuilding the colour from bytes:
                   // Cesium stores components as 0-1 floats, so multiplying them
                   // back up by 255 is a conversion waiting to be got wrong.
+                  // 0.30, NOT 0.18. The first attempt was almost certainly
+                  // drawing — it was just a pale blue wash at 18% over bright
+                  // blue ocean, which is indistinguishable from not drawing at
+                  // all. Combined with the per-hazard colours the wash now
+                  // carries, this is the difference between a shape and a
+                  // statement.
                   color: ColorGeometryInstanceAttribute.fromColor(
-                    Color.fromAlpha(color, 0.18),
+                    Color.fromAlpha(color, 0.3),
                   ),
                 },
                 id: { source, route },

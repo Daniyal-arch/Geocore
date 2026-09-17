@@ -682,9 +682,12 @@ export const SYMBOLS: Record<string, Symbol> = {
     group: "air",
     categoryProp: "hazard",
     defaultOn: true,
-    dense: true,
+    // NOT dense. 142 areas is not a dense layer, and calling it one cost the
+    // layer its whole meaning: a plain dot in the middle of an unlabelled
+    // outline tells a reader nothing, whereas a storm glyph at the centre of a
+    // yellow region is self-explanatory without hovering anything.
     icon: "cloud-lightning",
-    size: 22,
+    size: 24,
     color: [147, 197, 253],
     label: "Aviation hazards",
   },
@@ -1075,6 +1078,76 @@ export function colorFor(
     return [120, 132, 148];
   }
 
+  if (source === "sigmets") {
+    /**
+     * COLOUR IS WHAT MAKES AN AREA LEGIBLE TO SOMEONE WHO IS NOT A PILOT.
+     *
+     * Every hazard area was drawn in the same pale blue, so eight volcanic ash
+     * clouds closing airspace over Indonesia and Sicily looked exactly like
+     * thirty-one patches of turbulence. The shape carried no meaning at all,
+     * and the only way to learn what one was was to hover it.
+     *
+     * These are the conventional associations rather than a ramp: ash is the
+     * one that grounds fleets, so it takes the alarm colour; a cyclone is the
+     * other one that closes a region; thunderstorms are the yellow of every
+     * weather radar; ice and turbulence are cold blues because they are
+     * conditions to route around rather than walls.
+     */
+    switch (String(p.props?.hazard ?? "").toUpperCase()) {
+      case "VA":
+        return [239, 68, 68];
+      case "TC":
+        return [217, 70, 239];
+      case "TS":
+      case "TSGR":
+      case "CONVECTIVE":
+        return [250, 204, 21];
+      case "ICE":
+        return [103, 232, 249];
+      case "TURB":
+        return [129, 140, 248];
+      case "MTW":
+        return [148, 163, 184];
+      case "DS":
+      case "SS":
+        return [217, 158, 96];
+      case "RDOACT":
+        return [190, 242, 100];
+    }
+  }
+  if (source === "faa_tfr") {
+    // A VIP ring means a head of state is moving; a security ring is standing
+    // policy. Those are not the same event and must not be the same colour.
+    switch (String(p.props?.type ?? "").toLowerCase()) {
+      case "vip":
+        return [244, 63, 94];
+      case "space":
+        return [167, 139, 250];
+      case "hazards":
+        return [249, 115, 22];
+      case "security":
+        return [148, 163, 184];
+      case "air_show":
+      case "uas":
+        return [56, 189, 248];
+    }
+  }
+  if (source === "ukraine_frontline") {
+    // Occupied and liberated are opposite claims about the same ground, so
+    // they get opposite colours. Anything uncertain stays grey rather than
+    // being coloured into one camp or the other.
+    switch (String(p.props?.status ?? "").toLowerCase()) {
+      case "occupied":
+        return [239, 68, 68];
+      case "liberated":
+        return [56, 189, 248];
+      case "attack_direction":
+        return [251, 146, 60];
+      case "unknown":
+        return [148, 163, 184];
+    }
+    if (String(p.props?.category ?? "") === "airbase") return [167, 139, 250];
+  }
   if (source === "gdacs_disasters") {
     const lvl = String(p.props?.alert_level ?? "").toLowerCase();
     if (lvl === "red") return [239, 68, 68];
