@@ -25,6 +25,9 @@ import {
   Cartesian2,
   CameraEventType,
   Cartesian3,
+  Rectangle,
+  Cartographic,
+  Math as CesiumMath,
   Color,
   ColorGeometryInstanceAttribute,
   Credit,
@@ -148,6 +151,15 @@ export interface Picked {
   route?: Route;
 }
 
+/** Everything needed to put the camera back exactly where it was. */
+export interface CameraView {
+  lon: number;
+  lat: number;
+  height: number;
+  heading: number;
+  pitch: number;
+}
+
 export interface Scene {
   viewer: Viewer;
   /** Replace every marker and line. Called on each refresh. */
@@ -169,6 +181,26 @@ export interface Scene {
   setRoutes(routes: Map<string, Route[]>): void;
   setSpinning(on: boolean): void;
   /** How many markers the current camera distance actually lets through. */
+  /**
+   * Fly somewhere named. A box frames it; a bare point needs a height.
+   *
+   * Nominatim gives a box for almost everything, and it is the better input:
+   * flying to the centroid of the Taiwan Strait at a fixed altitude either
+   * buries you in water or leaves you in orbit, depending on the constant
+   * picked, whereas the box is the right size by construction.
+   */
+  flyTo(to: {
+    lat: number;
+    lon: number;
+    south?: number;
+    north?: number;
+    west?: number;
+    east?: number;
+  }): void;
+  /** Where the camera is, for the URL. */
+  cameraView(): CameraView;
+  /** Put the camera back, without animating — used when restoring a link. */
+  setCameraView(v: CameraView): void;
   visibleCount(): number;
   /**
    * How many primitives actually EXIST right now.
@@ -1115,6 +1147,85 @@ export function createScene(container: HTMLElement): Scene {
     return performance.now() < navigatingUntil;
   }
 
+  /**
+   * A box small enough to be a point gets padded.
+   *
+   * Nominatim returns a DEGENERATE box for anything it holds as a single node
+   * — Etna comes back with south exactly equal to north. Handing Cesium a
+   * zero-height rectangle puts the camera on the deck of the volcano.
+   */
+  const MIN_SPAN_DEG = 0.15;
+
+  function flyTo(to: {
+    lat: number;
+    lon: number;
+    south?: number;
+    north?: number;
+    west?: number;
+    east?: number;
+  }) {
+    // Arriving somewhere should stop the globe turning under you.
+    spinning = false;
+
+    let { south, north, west, east } = to;
+    const haveBox =
+      south !== undefined && north !== undefined && west !== undefined && east !== undefined;
+
+    if (!haveBox) {
+      south = to.lat;
+      north = to.lat;
+      west = to.lon;
+      east = to.lon;
+    }
+    let s0 = south as number;
+    let n0 = north as number;
+    let w0 = west as number;
+    let e0 = east as number;
+
+    if (n0 - s0 < MIN_SPAN_DEG) {
+      const mid = (n0 + s0) / 2;
+      s0 = mid - MIN_SPAN_DEG / 2;
+      n0 = mid + MIN_SPAN_DEG / 2;
+    }
+    if (e0 - w0 < MIN_SPAN_DEG) {
+      const mid = (e0 + w0) / 2;
+      w0 = mid - MIN_SPAN_DEG / 2;
+      e0 = mid + MIN_SPAN_DEG / 2;
+    }
+
+    viewer.camera.flyTo({
+      destination: Rectangle.fromDegrees(w0, s0, e0, n0),
+      duration: 1.6,
+      complete: () => {
+        // New ground: the tier build wants a pass at this altitude.
+        cullDirty = true;
+      },
+    });
+  }
+
+  function cameraView(): CameraView {
+    const c = Cartographic.fromCartesian(scene.camera.positionWC);
+    return {
+      lon: CesiumMath.toDegrees(c.longitude),
+      lat: CesiumMath.toDegrees(c.latitude),
+      height: c.height,
+      heading: CesiumMath.toDegrees(scene.camera.heading),
+      pitch: CesiumMath.toDegrees(scene.camera.pitch),
+    };
+  }
+
+  function setCameraView(v: CameraView) {
+    viewer.camera.setView({
+      destination: Cartesian3.fromDegrees(v.lon, v.lat, v.height),
+      orientation: {
+        heading: CesiumMath.toRadians(v.heading),
+        pitch: CesiumMath.toRadians(v.pitch),
+        roll: 0,
+      },
+    });
+    cullDirty = true;
+  }
+
   function builtCount(): number {
     let n = 0;
     for (const l of layers.values()) {
@@ -1712,6 +1823,9 @@ export function createScene(container: HTMLElement): Scene {
     },
     visibleCount,
     builtCount,
+    flyTo,
+    cameraView,
+    setCameraView,
     onCameraChange(cb) {
       cameraCbs.push(cb);
     },

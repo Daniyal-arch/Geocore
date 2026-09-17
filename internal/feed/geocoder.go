@@ -326,7 +326,12 @@ var (
 	nominatimLast time.Time
 )
 
-func (g *geocoder) throttle(ctx context.Context) {
+func (g *geocoder) throttle(ctx context.Context) { nominatimWait(ctx) }
+
+// nominatimWait is the gap itself, free-standing so that everything speaking to
+// Nominatim — the region geocoder here and the place search next door — waits
+// in the same queue.
+func nominatimWait(ctx context.Context) {
 	nominatimMu.Lock()
 	wait := nominatimGap - time.Since(nominatimLast)
 	if wait < 0 {

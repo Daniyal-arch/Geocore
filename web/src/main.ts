@@ -10,6 +10,8 @@ import {
   getAllRoutes,
   getBbox,
   getElements,
+  searchPlaces,
+  type Place,
   type Point,
   type Trail,
   type Route,
@@ -124,7 +126,25 @@ function dueSources(): string[] {
   });
 }
 
+/**
+ * Layers named by the link, held until the feed list arrives.
+ *
+ * DECLARED HERE, NOT BESIDE readLink. readLink is called a few lines below,
+ * long before the search block further down has executed, and a `let` is in
+ * its temporal dead zone until its own statement runs — so assigning this from
+ * a function hoisted above it throws ReferenceError at load. The compiler does
+ * not catch that across a function boundary; the blank globe does.
+ */
+let linkedLayers: Set<string> | null = null;
+
 const scene = createScene(document.getElementById("globe-root")!);
+
+/**
+ * The link is read as soon as there is a camera to point, and before any data
+ * arrives — restoring the VIEW must not wait on the network, or the globe
+ * visibly starts somewhere else and then jumps to where it was asked for.
+ */
+readLink();
 
 function render() {
   // The stamp folds in the style revision: a layer restyled by the viewer has
@@ -914,7 +934,10 @@ function renderStats() {
 }
 
 // The count changes as you fly, not only when data arrives.
-scene.onCameraChange(renderStats);
+scene.onCameraChange(() => {
+  renderStats();
+  writeLink();
+});
 
 function setStatus(text: string, kind: "ok" | "warn" | "err" = "ok") {
   statusEl.textContent = text;
@@ -1085,6 +1108,246 @@ scene.onHover((hit: Picked | null, x: number, y: number) => {
   placeTip(x, y);
 });
 
+
+/* ------------------------------------------------------------------ search */
+
+/**
+ * TWO KINDS OF ANSWER, AND THE LOCAL ONE COMES FIRST.
+ *
+ * "Etna" can mean the volcano already drawn on this globe or the mountain in
+ * a gazetteer, and the first is the better answer: it is instant, it needs no
+ * network, and it takes you to the thing with the data attached rather than to
+ * the coordinates of a name. So loaded marks are searched first and the
+ * gazetteer fills in everywhere that has no mark on it — which is most of the
+ * planet, and the whole reason a search box is here.
+ */
+const searchEl = document.getElementById("search") as HTMLInputElement;
+const resultsEl = document.getElementById("results")!;
+
+type Hit =
+  | { kind: "mark"; label: string; sub: string; lat: number; lon: number }
+  | { kind: "place"; label: string; sub: string; place: Place };
+
+let hits: Hit[] = [];
+let cursor = -1;
+let searchSeq = 0;
+
+/** Marks whose label contains the query, best-first, capped. */
+function localHits(q: string): Hit[] {
+  const needle = q.toLowerCase();
+  const out: Hit[] = [];
+  const exact: Hit[] = [];
+  for (const src of state.visible) {
+    const pts = state.data.get(src);
+    if (!pts) continue;
+    for (const p of pts) {
+      const label = p.label ?? "";
+      if (!label) continue;
+      const low = label.toLowerCase();
+      const at = low.indexOf(needle);
+      if (at < 0) continue;
+      const hit: Hit = {
+        kind: "mark",
+        label,
+        sub: SYMBOLS[src]?.label ?? src,
+        lat: p.lat,
+        lon: p.lon,
+      };
+      // A name that STARTS with what was typed is what was meant; a name that
+      // merely contains it is a maybe. Without this, typing "Etna" surfaced
+      // every vessel whose name happened to contain the letters first.
+      (at === 0 ? exact : out).push(hit);
+      if (exact.length + out.length > 400) break;
+    }
+  }
+  return exact.concat(out).slice(0, 6);
+}
+
+function renderResults() {
+  resultsEl.innerHTML = "";
+  if (!hits.length) {
+    resultsEl.hidden = true;
+    return;
+  }
+  hits.forEach((h, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `rrow${i === cursor ? " on" : ""}`;
+    const k = document.createElement("span");
+    k.className = "rk";
+    k.textContent = h.sub;
+    b.appendChild(k);
+    b.appendChild(document.createTextNode(h.label));
+    b.addEventListener("click", () => go(i));
+    resultsEl.appendChild(b);
+  });
+  resultsEl.hidden = false;
+}
+
+function go(i: number) {
+  const h = hits[i];
+  if (!h) return;
+  if (h.kind === "mark") {
+    scene.flyTo({ lat: h.lat, lon: h.lon });
+  } else {
+    const p = h.place;
+    scene.flyTo({
+      lat: p.lat,
+      lon: p.lon,
+      south: p.south,
+      north: p.north,
+      west: p.west,
+      east: p.east,
+    });
+  }
+  // The spin is off after a fly; keep the button honest.
+  state.spinning = false;
+  scene.setSpinning(false);
+  spinBtn.setAttribute("aria-pressed", "false");
+  spinBtn.classList.add("off");
+  closeResults();
+  searchEl.blur();
+}
+
+function closeResults() {
+  hits = [];
+  cursor = -1;
+  resultsEl.hidden = true;
+  resultsEl.innerHTML = "";
+}
+
+let searchTimer = 0;
+searchEl.addEventListener("input", () => {
+  const q = searchEl.value.trim();
+  clearTimeout(searchTimer);
+  if (q.length < 2) {
+    closeResults();
+    return;
+  }
+  // Local marks answer immediately; there is nothing to wait for.
+  hits = localHits(q);
+  cursor = hits.length ? 0 : -1;
+  renderResults();
+
+  /**
+   * THE GAZETTEER IS ASKED ONCE THE TYPING STOPS, never per keystroke.
+   *
+   * Every request waits in a one-per-second queue shared with the feeds that
+   * are geocoding warning regions, so a request per keystroke would not just
+   * be wasteful — it would push those behind a backlog of prefixes nobody
+   * meant to search for.
+   */
+  searchTimer = window.setTimeout(async () => {
+    const mine = ++searchSeq;
+    try {
+      const res = await searchPlaces(q);
+      // A slower earlier search must not overwrite a newer one's results.
+      if (mine !== searchSeq || searchEl.value.trim() !== q) return;
+      const places: Hit[] = res.results.map((p) => ({
+        kind: "place" as const,
+        label: p.name,
+        sub: p.kind || "place",
+        place: p,
+      }));
+      hits = localHits(q).concat(places).slice(0, 8);
+      if (!hits.length) {
+        resultsEl.innerHTML = '<div class="rnone">nothing found</div>';
+        resultsEl.hidden = false;
+        return;
+      }
+      if (cursor < 0) cursor = 0;
+      renderResults();
+    } catch {
+      // Search is a convenience; a failed lookup leaves the local hits alone.
+    }
+  }, 350);
+});
+
+searchEl.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    closeResults();
+    searchEl.blur();
+    return;
+  }
+  if (!hits.length) return;
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    cursor = (cursor + 1) % hits.length;
+    renderResults();
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    cursor = (cursor - 1 + hits.length) % hits.length;
+    renderResults();
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    go(cursor < 0 ? 0 : cursor);
+  }
+});
+
+document.addEventListener("pointerdown", (e) => {
+  if (!resultsEl.hidden && !(e.target as Element)?.closest(".searchwrap")) closeResults();
+});
+
+/* --------------------------------------------------------------- permalink */
+
+/**
+ * THE VIEW IS IN THE URL, because "look at this" is the whole point.
+ *
+ * An intelligence globe whose state cannot be handed to somebody else is a
+ * toy. The hash carries where the camera is and which layers are on, which is
+ * everything needed to reproduce what one person is looking at. Not the data:
+ * that is live by definition, and a link that pinned it would be a screenshot.
+ *
+ * In the HASH rather than the query string so that restoring it never costs a
+ * round trip, and written with replaceState so that turning a layer on does
+ * not bury the back button under a hundred entries.
+ */
+function writeLink() {
+  const v = scene.cameraView();
+  const on = [...state.visible].sort().join(",");
+  const parts = [
+    `v=${v.lon.toFixed(4)},${v.lat.toFixed(4)},${Math.round(v.height)},` +
+      `${v.heading.toFixed(1)},${v.pitch.toFixed(1)}`,
+  ];
+  if (on) parts.push(`l=${on}`);
+  if (!state.exaggerate) parts.push("x=0");
+  const hash = "#" + parts.join("&");
+  if (hash !== location.hash) history.replaceState(null, "", hash);
+}
+
+/** Read the link, if there is one. Returns true when it set the layers. */
+function readLink(): boolean {
+  const raw = location.hash.replace(/^#/, "");
+  if (!raw) return false;
+  const q = new URLSearchParams(raw);
+
+  const v = q.get("v");
+  if (v) {
+    const n = v.split(",").map(Number);
+    if (n.length >= 3 && n.every((x) => Number.isFinite(x))) {
+      scene.setCameraView({
+        lon: n[0],
+        lat: n[1],
+        height: n[2],
+        heading: n[3] ?? 0,
+        pitch: n[4] ?? -90,
+      });
+      // Arriving by link means somebody chose this view. Do not rotate away.
+      state.spinning = false;
+      scene.setSpinning(false);
+    }
+  }
+  if (q.get("x") === "0") state.exaggerate = false;
+
+  const l = q.get("l");
+  if (l !== null) {
+    linkedLayers = new Set(l.split(",").filter(Boolean));
+    return true;
+  }
+  return false;
+}
+
+
 // -------------------------------------------------------------- data loading
 async function refresh() {
   try {
@@ -1130,7 +1393,20 @@ async function refresh() {
     for (const src of state.sources) {
       if (!seen.has(src)) {
         seen.add(src);
-        if ((SYMBOLS[src] ?? DEFAULT_SYMBOL).defaultOn) state.visible.add(src);
+        /**
+         * A LINK OVERRULES THE DEFAULTS, INCLUDING BY OMISSION.
+         *
+         * Applied here rather than at startup because the defaults are applied
+         * as each source is FIRST SEEN, and nothing has been seen until /feeds
+         * answers. A layer the link does not name is a layer the person who
+         * made the link had switched off, so silence is an instruction and not
+         * a gap to fill with defaults.
+         */
+        if (linkedLayers) {
+          if (linkedLayers.has(src)) state.visible.add(src);
+        } else if ((SYMBOLS[src] ?? DEFAULT_SYMBOL).defaultOn) {
+          state.visible.add(src);
+        }
       }
     }
 

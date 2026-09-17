@@ -21,6 +21,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -107,6 +108,17 @@ type getTrailsOutput struct {
 	}
 }
 
+type searchInput struct {
+	Q string `query:"q" doc:"Place name to look up" example:"Strait of Hormuz"`
+}
+
+type searchOutput struct {
+	Body struct {
+		Query   string       `json:"query"`
+		Results []feed.Place `json:"results" doc:"Candidates, best first"`
+	}
+}
+
 type healthOutput struct {
 	Body struct {
 		Status string `json:"status" example:"ok"`
@@ -133,7 +145,7 @@ type bboxInput struct {
 // from the store — traffic, currently. They are passed in rather than looked up
 // because the API layer deliberately knows nothing about the source registry.
 func New(s *store.Store, intervals map[string]time.Duration,
-	bboxLive map[string]feed.BboxFetcher) http.Handler {
+	bboxLive map[string]feed.BboxFetcher, places *feed.PlaceSearch) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
@@ -192,6 +204,45 @@ func New(s *store.Store, intervals map[string]time.Duration,
 			})
 		}
 		out.Body.Total = len(out.Body.Feeds)
+		return out, nil
+	})
+
+	// -- place search --------------------------------------------------------
+	//
+	// THE ONE ENDPOINT THAT DOES CALL UPSTREAM ON YOUR REQUEST, and the API
+	// description above says the opposite for everything else. That is
+	// deliberate rather than an oversight: a search cannot be answered from a
+	// store of things that are happening, because the whole point is to ask
+	// about somewhere nothing is happening. It is cached and it waits in the
+	// same one-request-per-second queue as every other Nominatim caller here,
+	// so a burst of searches slows down rather than piling up on the gazetteer.
+	huma.Register(api, huma.Operation{
+		OperationID: "search-places",
+		Method:      http.MethodGet,
+		Path:        "/search",
+		Summary:     "Find a place by name",
+		Description: "Resolves a name to coordinates and a bounding box, for " +
+			"flying the camera somewhere. Backed by Nominatim, rate-limited " +
+			"and cached on disk.",
+		Tags: []string{"System"},
+	}, func(ctx context.Context, in *searchInput) (*searchOutput, error) {
+		out := &searchOutput{}
+		out.Body.Query = in.Q
+		out.Body.Results = []feed.Place{}
+		if places == nil || strings.TrimSpace(in.Q) == "" {
+			return out, nil
+		}
+		// A search waits behind the shared rate limit, so it needs longer than
+		// the router's own 15 s if several arrive together.
+		ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+		found, err := places.Lookup(ctx, in.Q)
+		if err != nil {
+			// A gazetteer that is down is not a broken request. Answer with
+			// nothing and let the client say so.
+			return out, nil
+		}
+		out.Body.Results = found
 		return out, nil
 	})
 

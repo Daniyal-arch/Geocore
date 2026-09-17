@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -181,5 +182,29 @@ func TestTsunamiLevelReadsTheCategoryNotTheProse(t *testing.T) {
 		"or watch has been issued for another section of the ocean."
 	if got := tsunamiLevel(pick(tsunamiCategory, "<strong>Category:</strong> Information<br/>"+glossary)); got != "information" {
 		t.Errorf("the glossary must not promote a statement to a warning, got %q", got)
+	}
+}
+
+func TestLivePlaceSearch(t *testing.T) {
+	ctx := liveOrSkip(t)
+	ps := NewPlaceSearch()
+	// A strait, a volcano, a city and a canal: none of them is an
+	// administrative boundary, which is exactly what the region geocoder next
+	// door refuses and what a search box is mostly asked for.
+	for _, q := range []string{"Strait of Hormuz", "Etna", "Kaliningrad", "Suez Canal"} {
+		got, err := ps.Lookup(ctx, q)
+		if err != nil {
+			t.Errorf("%s: %v", q, err)
+			continue
+		}
+		if len(got) == 0 {
+			t.Errorf("%s: no results", q)
+			continue
+		}
+		p := got[0]
+		t.Logf("%-18s -> %.3f,%.3f [%s] %s", q, p.Lat, p.Lon, p.Kind, p.Name)
+		if p.Name != "" && strings.ToLower(p.Name) == p.Name {
+			t.Errorf("%s: name looks untranslated: %q", q, p.Name)
+		}
 	}
 }

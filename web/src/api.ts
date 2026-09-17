@@ -221,3 +221,31 @@ export const ROUTE_SOURCES = ["submarine_cables"];
 
 /** Feeds whose objects move — must match TrailSources in the Go store. */
 export const TRAIL_SOURCES = ["adsb_military", "satellites", "ais_vessels"];
+
+/** One candidate from the place search. */
+export interface Place {
+  name: string;
+  lat: number;
+  lon: number;
+  kind?: string;
+  south?: number;
+  north?: number;
+  west?: number;
+  east?: number;
+}
+
+export interface SearchResponse {
+  query: string;
+  results: Place[];
+}
+
+/**
+ * Look a place up by name.
+ *
+ * Goes to our own server rather than to a gazetteer directly: Nominatim asks
+ * for one request per second from an identified application, which a page full
+ * of tabs cannot honour and cannot even identify itself for. The server waits
+ * in that queue on our behalf and caches the answer.
+ */
+export const searchPlaces = (q: string) =>
+  get<SearchResponse>(`/search?q=${encodeURIComponent(q)}`);
