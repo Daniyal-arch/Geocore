@@ -138,6 +138,8 @@ func main() {
 	reg.Add(feed.NewDeepState())    // Ukraine front line, 30 min (DeepStateMap — volunteer OSINT, points + outlines)
 	reg.Add(feed.NewSpaceWeather()) // space weather gauges, 5 min (NOAA SWPC — Kp, solar wind, storm alerts; desk, no marks)
 	reg.Add(feed.NewCensorship())   // internet censorship by country, 1 h (OONI, 7-day confirmed blocking + app reachability)
+	reg.Add(feed.NewFeltReports())  // felt earthquakes, 5 min (EMSC testimonies — ranked by who felt it, not by magnitude)
+	reg.Add(feed.NewBotnet())       // live botnet hosts, 1 h (URLhaus online payloads + Feodo C2)
 
 	// Round 8 — keyless, verified live 2026-09-16.
 	reg.Add(feed.NewTsunami())      // tsunami messages, 2 min  (NTWC + PTWC Atom, both basins)

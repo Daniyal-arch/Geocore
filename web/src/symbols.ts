@@ -581,6 +581,31 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [244, 63, 94],
     label: "Internet censorship",
   },
+  felt_reports: {
+    group: "hazards",
+    categoryProp: "region",
+    defaultOn: true,
+    icon: "users",
+    size: 24,
+    // Deliberately outside the red/orange family usgs_quakes and emsc_quakes
+    // use. This is testimony, not seismometry, and a third red dot on the same
+    // epicentre reads as a duplicate bug rather than a different claim.
+    color: [129, 212, 250],
+    label: "Felt reports (EMSC)",
+  },
+  botnet_c2: {
+    group: "cyber",
+    categoryProp: "malware",
+    // Off by default. cyber already opens with ransomware and bgp_hijacks, and
+    // 168 small dots on top of those crowds the group rather than informing it.
+    dense: true,
+    icon: "biohazard",
+    size: 16,
+    // Pink is unused in cyber, which runs red / light red / orange / violet, so
+    // this reads as its own claim instead of a third shade of ThreatFox.
+    color: [244, 114, 182],
+    label: "Live botnet hosts",
+  },
   ukraine_frontline: {
     group: "conflict",
     // Categorised by CATEGORY rather than status: category is on all 513
@@ -1168,6 +1193,32 @@ export function rangeFor(source: string, p: Point): number {
       const rate = Number(p.props?.confirmed_per_1k ?? 0);
       if (rate >= 5) return RANGE.ALWAYS;
       if (rate >= 1) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
+
+    case "felt_reports": {
+      // NOT magnitude. The layer's claim is how many people felt it, so that is
+      // what decides whether it is worth drawing from orbit. Over a live week:
+      // 88 events, most with one or two reports, five with 50+.
+      //
+      // Reach promotes as well as count. The M6.5 off Java drew only 48 reports
+      // but from 855 km away — few people bothered, yet it was felt across a
+      // region, and the count alone would have hidden it.
+      const n = Number(p.props?.testimonies ?? 0);
+      const km = Number(p.props?.felt_radius_km ?? 0);
+      if (n >= 200 || km >= 400) return RANGE.ALWAYS;
+      if (n >= 50 || km >= 150) return RANGE.CONTINENTAL;
+      if (n >= 10) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "botnet_c2": {
+      // 130 of 168 marks are a single host; the tail runs to 79 in Shenyang,
+      // 45 in Zhengzhou, 24 in Amsterdam. Only the concentrations say anything
+      // from orbit — the singletons are texture you zoom in for.
+      const hosts = Number(p.props?.hosts ?? 0);
+      if (hosts >= 10) return RANGE.ALWAYS;
+      if (hosts >= 3) return RANGE.CONTINENTAL;
       return RANGE.REGIONAL;
     }
 
