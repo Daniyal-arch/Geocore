@@ -51,7 +51,7 @@ import {
 // NOTE: widgets.css is injected by vite-plugin-cesium in both dev and build.
 // Importing it here as well shipped the same 30 kB twice.
 
-import type { Billboard } from "cesium";
+import type { Billboard, PointPrimitive } from "cesium";
 import type { Point, Route, Trail } from "./api";
 import { propagate, type OrbitElement } from "./orbits";
 import { symbolFor, sizeFor, colorFor, rangeFor, isFiltered, RANGE } from "./symbols";
@@ -161,6 +161,7 @@ export interface Scene {
     visible: Set<string>,
     exaggerate: boolean,
     stamps: Map<string, string>,
+    styleRevs: Map<string, number>,
   ): void;
   /** Fires on click: the thing under the cursor, or null for empty space. */
   onSelect(cb: (hit: Picked | null, x: number, y: number) => void): void;
@@ -380,14 +381,39 @@ export function createScene(container: HTMLElement): Scene {
    *   - a hidden layer is never BUILT at all, not merely skipped when drawing
    *   - toggling a layer is `collection.show = false`, not a rebuild
    */
+  /**
+   * One marker, and everything needed to decide whether it still belongs and
+   * whether anything about it has to be written to the GPU.
+   *
+   * Kept per marker rather than rebuilt per refresh because the moving layers
+   * are mostly the SAME OBJECTS in new places — see the diff in sync().
+   */
+  type Mark = {
+    prim: Billboard | PointPrimitive;
+    pos: Cartesian3;
+    far: number;
+    /**
+     * The texture-atlas key this billboard currently shows.
+     *
+     * setImage against an unchanged key still costs an atlas lookup per
+     * marker, and the icon almost never changes between refreshes, so it is
+     * compared rather than rewritten.
+     */
+    icon: string;
+  };
+
   type Layer = {
     billboards?: BillboardCollection;
     points?: PointPrimitiveCollection;
     polylines?: PolylineCollection;
     /** Horizon-cull targets: anything with a `show` flag and a position. */
-    culls: Array<{ prim: { show: boolean }; pos: Cartesian3; far: number }>;
-    /** Signature of the data this layer was built from. */
-    stamp: string;
+    culls: Mark[];
+    /** Every live marker by point id, so a refresh can find and move it. */
+    marks: Map<string, Mark>;
+    /** Signature of the STYLE this layer was built with — colours, filters, heights. */
+    structStamp: string;
+    /** Signature of the DATA it was built from. */
+    dataStamp: string;
   };
 
   const layers = new Map<string, Layer>();
@@ -396,7 +422,7 @@ export function createScene(container: HTMLElement): Scene {
     let l = layers.get(source);
     if (l) return l;
 
-    l = { culls: [], stamp: "" };
+    l = { culls: [], marks: new Map(), structStamp: "", dataStamp: "" };
     if (dense) {
       l.points = scene.primitives.add(new PointPrimitiveCollection()) as PointPrimitiveCollection;
     } else {
@@ -508,6 +534,7 @@ export function createScene(container: HTMLElement): Scene {
     visible: Set<string>,
     exaggerate: boolean,
     stamps: Map<string, string>,
+    styleRevs: Map<string, number>,
   ) {
     for (const [source, routePrims] of routePrimitives) {
       const on = visible.has(source);
@@ -527,16 +554,25 @@ export function createScene(container: HTMLElement): Scene {
       setLayerShow(l, on);
       if (!on) continue;
 
-      // The stamp folds in the exaggeration toggle because it changes every
-      // marker's height, so it has to invalidate the build like new data does.
-      const stamp = `${stamps.get(source) ?? ""}|${points.length}|${exaggerate}`;
-      if (l.stamp === stamp) continue;
-      l.stamp = stamp;
+      /**
+       * TWO STAMPS, BECAUSE NEW DATA AND NEW STYLING ARE DIFFERENT PROBLEMS.
+       *
+       * The structural stamp covers everything that decides what a marker
+       * LOOKS like or whether it exists at all — the viewer's colour-by choice,
+       * the category filter, the altitude exaggeration. Any of those changing
+       * invalidates every marker, so the layer is torn down and rebuilt.
+       *
+       * The data stamp is just the upstream refresh. That one almost never
+       * needs a rebuild, and rebuilding for it was the single most expensive
+       * thing this file did — see below.
+       */
+      const structStamp = `s${styleRevs.get(source) ?? 0}|${exaggerate}`;
+      const dataStamp = `${stamps.get(source) ?? ""}|${points.length}`;
+      if (l.structStamp === structStamp && l.dataStamp === dataStamp) continue;
+      let restyle = l.structStamp !== structStamp;
+      l.structStamp = structStamp;
+      l.dataStamp = dataStamp;
 
-      l.billboards?.removeAll();
-      l.points?.removeAll();
-      l.polylines?.removeAll();
-      l.culls.length = 0;
       cullDirty = true;
 
       // ---- trails ----------------------------------------------------------
@@ -562,18 +598,120 @@ export function createScene(container: HTMLElement): Scene {
       // ---- markers ----------------------------------------------------------
       const rotates = base.rotates === true;
 
+      /**
+       * MOVING A MARKER INSTEAD OF REPLACING IT.
+       *
+       * Every refresh used to removeAll() the collection and add() every point
+       * back. For the standing layers that is free, because their stamp never
+       * moves. For the layers that actually matter it was the worst thing in
+       * the frame budget: AIS republishes about nine thousand vessels EVERY
+       * FIFTEEN SECONDS, so nine thousand Billboard objects were destroyed and
+       * nine thousand allocated, and Cesium rewrote and re-uploaded the entire
+       * vertex buffer, on the main thread, four times a minute. That is a
+       * periodic stall nothing else in the app could hide.
+       *
+       * But it is the same ships. A vessel between two polls is the same MMSI
+       * a few hundred metres further on, and writing one position onto an
+       * existing billboard marks a single attribute dirty instead of rebuilding
+       * everything. So the refresh is a DIFF keyed on point id: move what
+       * stayed, add what arrived, remove what left.
+       *
+       * Colour, size and range are refreshed too, because they can be
+       * functions of the data rather than of the style — a buoy's sea state
+       * changes with its own reading, not with anything the viewer did.
+       */
+      const live: Point[] = [];
       for (const p of points) {
         if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
         // A category the viewer switched off is not built at all, rather than
         // built and hidden — the point of the control is to make the layer
         // cheaper as well as clearer.
         if (isFiltered(source, p)) continue;
+        live.push(p);
+      }
+
+      const keyOf = (p: Point, i: number) => p.id || `${i}@${p.lat},${p.lon}`;
+
+      /**
+       * A diff is only worth doing when most of the markers survive it.
+       *
+       * Layers whose ids are minted per observation rather than per object —
+       * a fire detection is a new id every pass — overlap barely at all, and
+       * for them the diff is a wasted lookup per point followed by a removal
+       * per point, which is slower than clearing the collection outright.
+       * Measure the overlap and pick.
+       */
+      if (!restyle && l.marks.size > 0) {
+        let kept = 0;
+        for (let i = 0; i < live.length; i++) {
+          if (l.marks.has(keyOf(live[i], i))) kept++;
+        }
+        if (kept * 2 < Math.max(live.length, l.marks.size)) restyle = true;
+      }
+
+      if (restyle || l.marks.size === 0) {
+        l.billboards?.removeAll();
+        l.points?.removeAll();
+        l.marks.clear();
+        restyle = true;
+      }
+      // Trails are few and short; they are rebuilt either way.
+      l.polylines?.removeAll();
+
+      const seen = new Set<string>();
+
+      for (let i = 0; i < live.length; i++) {
+        const p = live[i];
+        const key = keyOf(p, i);
+        seen.add(key);
 
         const sym = symbolFor(source, p);
         const color = colorFor(source, p, sym.color);
         const px = sizeFor(source, p, sym.size);
         const far = rangeFor(source, p);
         const position = Cartesian3.fromDegrees(p.lon, p.lat, heightOf(p.alt, exaggerate));
+
+        const had = restyle ? undefined : l.marks.get(key);
+        if (had) {
+          const prim = had.prim;
+          prim.position = position;
+          // The card reads its contents off this id, so it has to carry the
+          // FRESH point — otherwise a vessel moves on screen while its tooltip
+          // still reports the speed it had a minute ago.
+          prim.id = { source, point: p } as Picked;
+          if (had.far !== far) {
+            prim.distanceDisplayCondition = new DistanceDisplayCondition(0, far);
+            had.far = far;
+          }
+          had.pos = position;
+
+          if (l.billboards) {
+            const bb = prim as Billboard;
+            const icon = `${sym.icon}|${color.join(",")}`;
+            if (had.icon !== icon) {
+              bb.setImage(icon, billboardFor(sym.icon, color));
+              had.icon = icon;
+            }
+            bb.scale = px / BILLBOARD_PX;
+            if (rotates) {
+              const t = Number(p.props?.track ?? p.props?.heading ?? NaN);
+              if (Number.isFinite(t)) {
+                bb.alignedAxis = northAt(p.lat, p.lon);
+                bb.rotation = -(t - noseOffsetDeg(sym.icon)) * DEG;
+              }
+            }
+          } else {
+            const pp = prim as PointPrimitive;
+            pp.pixelSize = Math.max(4, Math.min(9, px * 0.32));
+            // A DOT carries its colour as a property; an ICON carries it baked
+            // into the texture atlas, which is why only this branch sets it.
+            // Tinting a billboard whose glyph is already the right colour would
+            // multiply the two together and darken every marker on refresh.
+            pp.color = Color.fromBytes(color[0], color[1], color[2], 235);
+          }
+          continue;
+        }
+
         const ddc = new DistanceDisplayCondition(0, far);
 
         if (l.points) {
@@ -593,7 +731,7 @@ export function createScene(container: HTMLElement): Scene {
             scaleByDistance: new NearFarScalar(1e6, 1.25, 3.2e7, 0.6),
             id: { source, point: p } as Picked,
           });
-          l.culls.push({ prim: pp, pos: position, far });
+          l.marks.set(key, { prim: pp, pos: position, far, icon: "" });
           continue;
         }
 
@@ -623,8 +761,28 @@ export function createScene(container: HTMLElement): Scene {
             bb.rotation = -(t - noseOffsetDeg(sym.icon)) * DEG;
           }
         }
-        l.culls.push({ prim: bb, pos: position, far });
+        l.marks.set(key, {
+          prim: bb,
+          pos: position,
+          far,
+          icon: `${sym.icon}|${color.join(",")}`,
+        });
       }
+
+      // Anything that did not come back in this refresh has left the feed.
+      if (!restyle) {
+        for (const [key, m] of l.marks) {
+          if (seen.has(key)) continue;
+          if (l.billboards) l.billboards.remove(m.prim as Billboard);
+          else l.points?.remove(m.prim as PointPrimitive);
+          l.marks.delete(key);
+        }
+      }
+
+      // The cull walks an array rather than the map: it runs far more often
+      // than this does, and iterating a Map allocates an iterator per pass.
+      l.culls.length = 0;
+      for (const m of l.marks.values()) l.culls.push(m);
     }
 
     if (!logged) {

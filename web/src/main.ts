@@ -130,11 +130,17 @@ function render() {
   // The stamp folds in the style revision: a layer restyled by the viewer has
   // not changed upstream, so without this the rebuild would be skipped and the
   // new colours would never appear.
-  const stamps = new Map<string, string>();
-  for (const [src, st] of state.stamps) {
-    stamps.set(src, `${st}|s${state.styleRev.get(src) ?? 0}`);
-  }
-  scene.sync(state.data, state.trails, state.visible, state.exaggerate, stamps);
+  // The style revision is passed SEPARATELY rather than folded into the data
+  // stamp: restyling has to rebuild every marker, whereas a plain refresh only
+  // moves them, and mashing the two into one string made them indistinguishable.
+  scene.sync(
+    state.data,
+    state.trails,
+    state.visible,
+    state.exaggerate,
+    state.stamps,
+    state.styleRev,
+  );
   renderLegend();
   renderStats();
 }
