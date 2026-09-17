@@ -309,6 +309,21 @@ export function createScene(container: HTMLElement): Scene {
   const scene = viewer.scene;
   const globe = scene.globe;
 
+  /**
+   * FRAME TIME, ON SCREEN, IN DEV.
+   *
+   * Three rounds of performance work on this file were done by reading the
+   * code and reasoning about what ought to be expensive. Each round found a
+   * real defect and none of them settled the question, because nobody — not
+   * the person using it and not the person changing it — could see a number.
+   * "Still not smooth" and "that should be faster now" are not commensurable.
+   *
+   * Cesium will draw its own counter. It costs nothing to switch on and it
+   * turns the next round of this into a measurement instead of an argument.
+   * Dev only: it is a debug overlay, not part of the product.
+   */
+  scene.debugShowFramesPerSecond = import.meta.env.DEV;
+
   // NO DAY/NIGHT TERMINATOR.
   // It looks superb on a marketing screenshot and it is wrong for this: half the
   // planet goes black, and the markers over it become unreadable through no
