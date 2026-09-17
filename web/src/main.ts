@@ -899,10 +899,15 @@ function renderStats() {
   // Say what is being withheld rather than quietly dropping it. "312 of 954
   // shown" is information; a silently thinned map is a lie of omission.
   const shown = scene.visibleCount();
+  // BUILT is the number that decides the frame rate, and it used to be
+  // invisible. The globe drew about 3,900 marks out of 63,000 primitives it
+  // had created and uploaded — and nothing on screen said so, so the cost was
+  // impossible to notice and impossible to argue about.
+  const built = scene.builtCount();
   const drawn =
     shown < total
-      ? `${shown.toLocaleString()} of ${total.toLocaleString()} shown`
-      : `${total.toLocaleString()} points`;
+      ? `${shown.toLocaleString()} of ${total.toLocaleString()} shown · ${built.toLocaleString()} built`
+      : `${total.toLocaleString()} points · ${built.toLocaleString()} built`;
   const layers = state.sources.filter((s) => !isGaugeSource(s));
   const on = layers.filter((s) => state.visible.has(s)).length;
   statsEl.textContent = `${drawn} · ${on}/${layers.length} layers`;

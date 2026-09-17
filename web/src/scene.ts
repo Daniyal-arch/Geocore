@@ -170,6 +170,14 @@ export interface Scene {
   setSpinning(on: boolean): void;
   /** How many markers the current camera distance actually lets through. */
   visibleCount(): number;
+  /**
+   * How many primitives actually EXIST right now.
+   *
+   * Separate from visibleCount because the gap between them is the thing worth
+   * watching: marks drawn is a property of the view, marks built is a cost
+   * paid every frame whether or not anything is on screen.
+   */
+  builtCount(): number;
   /** Fires (throttled) whenever the camera settles somewhere new. */
   onCameraChange(cb: () => void): void;
   /** Fires when the user takes the camera — the caller stops the idle spin. */
@@ -429,6 +437,14 @@ export function createScene(container: HTMLElement): Scene {
     structStamp: string;
     /** Signature of the DATA it was built from. */
     dataStamp: string;
+    /**
+     * Camera altitude when this layer was last built, in metres.
+     *
+     * The build skips marks that cannot be seen from here at all, so the
+     * result is only valid for roughly the altitude it was built at — see
+     * buildFloor and the tier watcher.
+     */
+    builtAt: number;
   };
 
   const layers = new Map<string, Layer>();
@@ -437,7 +453,7 @@ export function createScene(container: HTMLElement): Scene {
     let l = layers.get(source);
     if (l) return l;
 
-    l = { culls: [], marks: new Map(), structStamp: "", dataStamp: "" };
+    l = { culls: [], marks: new Map(), structStamp: "", dataStamp: "", builtAt: 0 };
     if (dense) {
       l.points = scene.primitives.add(new PointPrimitiveCollection()) as PointPrimitiveCollection;
     } else {
@@ -543,6 +559,58 @@ export function createScene(container: HTMLElement): Scene {
    * and then never touched again, while aircraft rebuild every fifteen seconds.
    * A hidden source is not built at all until it is first switched on.
    */
+  /**
+   * DON'T BUILD WHAT THE CAMERA CANNOT SEE.
+   *
+   * rangeFor already decides how far out each mark is worth drawing, and the
+   * cull applies it every pass — but it applied it to primitives that had
+   * already been created, uploaded to the GPU and added to a collection. The
+   * default view built 63,025 marks, 38,013 of them textured billboards, to
+   * put about 3,900 on screen. Sixteen times more than it drew.
+   *
+   * A billboard that is `show = false` is not free. It holds its slot in the
+   * vertex buffer and its entry in the texture atlas, the collection still
+   * walks it, and the cull still tests it. The cheapest marker is the one that
+   * was never made.
+   *
+   * THE FLOOR IS EXACT, NOT A GUESS. The cull compares |eye - marker| against
+   * the mark's range. The smallest that distance can ever be is the camera's
+   * height above the surface, so a mark whose range is below the camera
+   * altitude cannot pass the cull from anywhere in this view. Skipping those
+   * removes nothing a viewer could have seen.
+   *
+   * TIER_SLACK buys the headroom for zooming in without a rebuild, and it is
+   * the reciprocal of TIER_REBUILD_RATIO on purpose: the layer is rebuilt at
+   * exactly the altitude where the marks it skipped would first have mattered.
+   */
+  const TIER_SLACK = 0.5;
+  const TIER_REBUILD_RATIO = 2;
+
+  /**
+   * Camera height above the surface, erring LOW.
+   *
+   * maximumRadius rather than minimumRadius: it makes the altitude come out
+   * smaller than the truth, so the floor is conservative and errs toward
+   * building a mark that turns out not to be needed rather than skipping one
+   * that was.
+   */
+  function cameraAltitude(): number {
+    return Math.max(
+      1,
+      Cartesian3.magnitude(scene.camera.positionWC) - Ellipsoid.WGS84.maximumRadius,
+    );
+  }
+
+  /** The last arguments sync was called with, so a zoom can rebuild without the caller. */
+  let lastSync: {
+    data: Map<string, Point[]>;
+    trails: Map<string, Trail[]>;
+    visible: Set<string>;
+    exaggerate: boolean;
+    stamps: Map<string, string>;
+    styleRevs: Map<string, number>;
+  } | null = null;
+
   function sync(
     data: Map<string, Point[]>,
     trails: Map<string, Trail[]>,
@@ -551,6 +619,10 @@ export function createScene(container: HTMLElement): Scene {
     stamps: Map<string, string>,
     styleRevs: Map<string, number>,
   ) {
+    lastSync = { data, trails, visible, exaggerate, stamps, styleRevs };
+    const altitude = cameraAltitude();
+    const buildFloor = altitude * TIER_SLACK;
+
     for (const [source, routePrims] of routePrimitives) {
       const on = visible.has(source);
       for (const prim of routePrims) prim.show = on;
@@ -583,10 +655,16 @@ export function createScene(container: HTMLElement): Scene {
        */
       const structStamp = `s${styleRevs.get(source) ?? 0}|${exaggerate}`;
       const dataStamp = `${stamps.get(source) ?? ""}|${points.length}`;
-      if (l.structStamp === structStamp && l.dataStamp === dataStamp) continue;
+      // A layer built for a different altitude has the wrong marks in it, so
+      // the zoom counts as a change even when nothing upstream moved.
+      const tierMoved =
+        l.builtAt > 0 &&
+        (altitude < l.builtAt / TIER_REBUILD_RATIO || altitude > l.builtAt * TIER_REBUILD_RATIO);
+      if (l.structStamp === structStamp && l.dataStamp === dataStamp && !tierMoved) continue;
       let restyle = l.structStamp !== structStamp;
       l.structStamp = structStamp;
       l.dataStamp = dataStamp;
+      l.builtAt = altitude;
 
       cullDirty = true;
 
@@ -636,13 +714,18 @@ export function createScene(container: HTMLElement): Scene {
        * changes with its own reading, not with anything the viewer did.
        */
       const live: Point[] = [];
+      const ranges: number[] = [];
       for (const p of points) {
         if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
         // A category the viewer switched off is not built at all, rather than
         // built and hidden — the point of the control is to make the layer
         // cheaper as well as clearer.
         if (isFiltered(source, p)) continue;
+        // Nor is one the camera is too far away to ever see: see buildFloor.
+        const far = rangeFor(source, p);
+        if (far < buildFloor) continue;
         live.push(p);
+        ranges.push(far);
       }
 
       const keyOf = (p: Point, i: number) => p.id || `${i}@${p.lat},${p.lon}`;
@@ -683,7 +766,7 @@ export function createScene(container: HTMLElement): Scene {
         const sym = symbolFor(source, p);
         const color = colorFor(source, p, sym.color);
         const px = sizeFor(source, p, sym.size);
-        const far = rangeFor(source, p);
+        const far = ranges[i];
         const position = Cartesian3.fromDegrees(p.lon, p.lat, heightOf(p.alt, exaggerate));
 
         const had = restyle ? undefined : l.marks.get(key);
@@ -974,6 +1057,35 @@ export function createScene(container: HTMLElement): Scene {
   });
 
   /**
+   * BRING IN THE NEXT TIER WHEN THE CAMERA COMES DOWN.
+   *
+   * sync() only runs on a refresh or a restyle, so without this a layer built
+   * for orbit would stay built for orbit however far you zoomed in, and the
+   * marks it skipped as unseeable would never appear. This watches the
+   * altitude and re-syncs when it has moved far enough to matter; sync itself
+   * decides which layers were actually affected.
+   *
+   * AFTER NAVIGATION SETTLES, NEVER DURING IT. Rebuilding a layer mid-zoom is
+   * the one thing guaranteed to be felt, and the altitude is still changing
+   * anyway — waiting costs a moment and saves the stutter.
+   */
+  let tierAt = 0;
+  scene.preRender.addEventListener(() => {
+    if (!lastSync || isNavigating()) return;
+    const alt = cameraAltitude();
+    if (tierAt && alt < tierAt * TIER_REBUILD_RATIO && alt > tierAt / TIER_REBUILD_RATIO) return;
+    tierAt = alt;
+    sync(
+      lastSync.data,
+      lastSync.trails,
+      lastSync.visible,
+      lastSync.exaggerate,
+      lastSync.stamps,
+      lastSync.styleRevs,
+    );
+  });
+
+  /**
    * Whether the viewer is NAVIGATING right now. The hover pick uses it to stay
    * out of the way — see onHover.
    *
@@ -1001,6 +1113,15 @@ export function createScene(container: HTMLElement): Scene {
   );
   function isNavigating(): boolean {
     return performance.now() < navigatingUntil;
+  }
+
+  function builtCount(): number {
+    let n = 0;
+    for (const l of layers.values()) {
+      if (!(l.billboards?.show ?? l.points?.show ?? false)) continue;
+      n += l.marks.size;
+    }
+    return n + orbitBillboards.length;
   }
 
   function visibleCount(): number {
@@ -1590,6 +1711,7 @@ export function createScene(container: HTMLElement): Scene {
       errorCbs.push(cb);
     },
     visibleCount,
+    builtCount,
     onCameraChange(cb) {
       cameraCbs.push(cb);
     },
