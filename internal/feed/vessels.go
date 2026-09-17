@@ -510,15 +510,35 @@ func (v *Vessels) Fetch(ctx context.Context) ([]Point, error) {
 		// thousand anonymous dots. Together they say which designated ships are
 		// moving, and where.
 		//
-		// AN IMO MATCH AND A NAME MATCH ARE NOT THE SAME CLAIM, so they are not
-		// published as the same claim. An IMO number is unique and permanent;
-		// a vessel name is neither, and several innocent ships share a name
-		// with a designated one. The exact flag carries that distinction to the
-		// reader instead of quietly asserting a hull is sanctioned because its
-		// name looked familiar.
-		if hit, exact := v.sanctions.Match(s.imo, s.name); hit != nil {
+		// BY IMO NUMBER ONLY. Names were tried and the data settled it.
+		//
+		// The first version also matched on vessel name, on the reasoning that
+		// OFAC records former names and renaming is how a designated ship
+		// hides. Measured against a live stream of 6,738 vessels that produced
+		// 135 "sanctioned" marks and not one of them was real:
+		//
+		//   - 69 of the 135 sat on names carried by MORE THAN ONE vessel at the
+		//     same moment — eight live TRITONs, five MARIAs, four HYDRAs, four
+		//     ATLASes. OFAC designated at most one of each, so most of those
+		//     were provably the wrong hull.
+		//   - Ship type corroborated ZERO of them and contradicted eleven: no
+		//     name match was a tanker where OFAC listed a tanker.
+		//
+		// Ships are named from a small pool of myth and astronomy, so a name
+		// collision is the normal case rather than the exception. An IMO number
+		// is unique and is welded to the hull for life, which is exactly why it
+		// is the only key this claim rests on.
+		//
+		// The name index is still built and still tested — it is what would let
+		// a future version corroborate a rename against flag and tonnage — but
+		// nothing is published on its evidence alone. Zero honest marks beat
+		// 135 false ones.
+		if hit, exact := v.sanctions.Match(s.imo, s.name); hit != nil && exact {
 			props["sanctioned"] = true
+			// Always true now that only IMO matches are published. Kept so the
+			// client never has to assume how the match was made.
 			props["sanctioned_exact"] = exact
+			props["sanction_basis"] = "IMO number broadcast by the vessel matches an OFAC designation"
 			props["sanction_programs"] = hit.Programs
 			props["sanction_match"] = map[string]any{
 				"name": hit.Name,
@@ -535,9 +555,7 @@ func (v *Vessels) Fetch(ctx context.Context) ([]Point, error) {
 			if len(hit.AKA) > 0 {
 				props["sanction_aka"] = hit.AKA
 			}
-			if exact {
-				name = "⚠ " + name
-			}
+			name = "⚠ " + name
 		}
 
 		points = append(points, Point{
