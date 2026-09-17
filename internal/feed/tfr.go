@@ -492,11 +492,24 @@ func (t *TFR) Fetch(ctx context.Context) ([]Point, error) {
 			if len(segs) == 0 {
 				continue
 			}
+			// The ring carries what the mark carries, and the CEILING above
+			// all: it is what turns a flat ring into the volume of airspace
+			// the restriction actually closes. A 30 NM ring to 18,000 ft and a
+			// 1 NM ring to 3,000 ft are the same outline and different facts.
+			ringProps := make(map[string]any, len(props)+2)
+			for k, v := range props {
+				ringProps[k] = v
+			}
+			ringProps["notam"] = id
+			ringProps["type"] = slug
+			if len(d.Rings) > 1 {
+				ringProps["ring"] = fmt.Sprintf("%d of %d", i+1, len(d.Rings))
+			}
 			routes = append(routes, Route{
 				ID:       fmt.Sprintf("faa-tfr-%s-%d", strings.ReplaceAll(id, "/", "_"), i),
 				Label:    title,
 				Segments: segs,
-				Props:    map[string]any{"notam": id, "type": slug},
+				Props:    ringProps,
 			})
 		}
 	}

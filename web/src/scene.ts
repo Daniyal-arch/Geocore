@@ -1291,6 +1291,51 @@ export function createScene(container: HTMLElement): Scene {
    * is what makes a flat line read as a rounded tube against busy imagery; it is
    * the difference between "lines drawn on a map" and something with depth.
    */
+  /**
+   * The vertical extent of an area, in metres, as [floor, roof].
+   *
+   * WHICH LAYERS GET A VOLUME AND WHY. An aviation hazard genuinely occupies a
+   * slab of air — a SIGMET is filed with a base and a top, and "thunderstorms
+   * to FL450" means the storm tops out at 45,000 ft and an airliner cannot
+   * simply climb over it. Drawing that as a solid is not decoration, it is the
+   * filed data. A flight restriction is the same shape of claim: closed sky up
+   * to a stated ceiling.
+   *
+   * TERRITORY IS NOT A VOLUME. The Ukraine front line is a claim about ground,
+   * and extruding it into a wall would invent a dimension the source never
+   * reported. It stays flat, which is also what makes the two read as
+   * different kinds of thing at a glance — the point of the exercise.
+   *
+   * THE HEIGHT IS EXAGGERATED, AND THAT IS A CHOICE WORTH STATING. 45,000 ft
+   * is 13.7 km against an Earth radius of 6,378 km — two tenths of one percent,
+   * invisible from any distance you would view a continent at. The satellite
+   * layer already faced this exact problem and solved it the same way (see
+   * orbitHeight): show the real ordering and the real proportions, at a scale
+   * you can actually see. The tooltip always carries the true flight level, so
+   * nothing here is the only account of the number.
+   */
+  const HAZARD_VOLUME_SCALE = 22;
+  const FT_TO_M = 0.3048;
+
+  function hazardVolume(route: Route): [number, number] {
+    const ft = (v: unknown) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+    // SIGMETs file a base and a top; a TFR files a ceiling from the surface.
+    const topFt = ft(route.props?.top_ft) || ft(route.props?.ceiling_ft);
+    if (!topFt) {
+      // No filed vertical extent: a flat wash at the usual height.
+      return [ROUTE_HEIGHT - 50, ROUTE_HEIGHT - 49];
+    }
+    const baseFt = ft(route.props?.base_ft);
+    const floor = ROUTE_HEIGHT - 50 + baseFt * FT_TO_M * HAZARD_VOLUME_SCALE;
+    const roof = ROUTE_HEIGHT - 50 + topFt * FT_TO_M * HAZARD_VOLUME_SCALE;
+    // Never let a rounding case produce a zero-height solid, which Cesium
+    // draws as an invisible degenerate rather than as the cap you meant.
+    return [floor, Math.max(roof, floor + 1)];
+  }
+
   function setRoutes(routes: Map<string, Route[]>) {
     for (const [source, list] of routes) {
       const sig = routeSignature(list);
@@ -1374,13 +1419,15 @@ export function createScene(container: HTMLElement): Scene {
             for (let i = 0; i < ring.length - 1; i++) {
               flat.push(ring[i][0], ring[i][1]);
             }
+            const [floor, roof] = hazardVolume(route);
             fills.push(
               new GeometryInstance({
                 geometry: new PolygonGeometry({
                   polygonHierarchy: new PolygonHierarchy(
                     Cartesian3.fromDegreesArray(flat),
                   ),
-                  height: ROUTE_HEIGHT - 50,
+                  extrudedHeight: roof,
+                  height: floor,
                   // FLAT_VERTEX_FORMAT, matching the flat appearance below.
                   // The lit VERTEX_FORMAT asks for normals the flat shader
                   // never reads, and the mismatch draws nothing at all —
@@ -1458,7 +1505,9 @@ export function createScene(container: HTMLElement): Scene {
               geometryInstances: fills,
               appearance: new PerInstanceColorAppearance({
                 translucent: true,
-                closed: false,
+                // closed, because these are now solids rather than flat caps —
+                // an open volume shows its inside faces through the outside.
+                closed: true,
                 flat: true,
               }),
               asynchronous: true,
