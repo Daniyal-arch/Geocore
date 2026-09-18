@@ -139,7 +139,11 @@ export const SYMBOLS: Record<string, Symbol> = {
   adsb_civil: {
     group: "air",
     categoryProp: "origin_country",
-    defaultOn: true,
+    // OFF BY DEFAULT. Seven thousand airliners flying their timetable is
+    // the definition of ambient: it is the same picture every day, and it
+    // buries the military traffic next door, which is the part that means
+    // something.
+    defaultOn: false,
     icon: "plane",
     rotates: true,
     size: 20,
@@ -161,7 +165,9 @@ export const SYMBOLS: Record<string, Symbol> = {
   gfw_ais_gaps: {
     group: "sea",
     categoryProp: "flag",
-    defaultOn: true,
+    // OFF BY DEFAULT, for the same reason as encounters beside it: this is
+    // history to be interrogated, not a thing happening now.
+    defaultOn: false,
     // A vessel that stopped transmitting. A warning triangle said "something is
     // wrong here" — true of half the layers on this globe. A struck-through
     // signal says WHAT is wrong, which is the whole content of the event.
@@ -175,7 +181,9 @@ export const SYMBOLS: Record<string, Symbol> = {
   gfw_encounters: {
     group: "sea",
     categoryProp: "encounter_type",
-    defaultOn: true,
+    // OFF BY DEFAULT. A six-hourly analysis of meetings that already
+    // happened is an investigative layer, not a live one.
+    defaultOn: false,
     // Two vessels meeting. A dot cannot say "two of something came together";
     // opposed arrows can.
     icon: "vessel-pair",
@@ -462,7 +470,10 @@ export const SYMBOLS: Record<string, Symbol> = {
   ucdp_conflict: {
     group: "conflict",
     categoryProp: "violence",
-    defaultOn: true,
+    // OFF BY DEFAULT. UCDP is a curated academic record running months
+    // behind — the authoritative account of what happened, which is a
+    // different question from what is happening.
+    defaultOn: false,
     icon: "triangle-alert",
     size: 24,
     color: [239, 68, 68],
@@ -524,7 +535,12 @@ export const SYMBOLS: Record<string, Symbol> = {
   firms_fires: {
     group: "hazards",
     categoryProp: "confidence",
-    defaultOn: true,
+    // OFF BY DEFAULT, and this is the single biggest thing on the globe:
+    // 74,631 marks, more than every other default layer combined. A FIRMS
+    // detection is a satellite pixel that was warm, and most of them are
+    // agricultural burning on a schedule — a real observation, and not an
+    // event anybody is reacting to. Ask for it when you want it.
+    defaultOn: false,
     dense: true,
     icon: "flame",
     size: 20,

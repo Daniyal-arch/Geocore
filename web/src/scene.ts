@@ -936,10 +936,34 @@ export function createScene(container: HTMLElement): Scene {
   /* ---------------------------------------------------------------- camera */
 
   let spinning = true;
-  const SPIN_RATE = 0.0009; // radians per frame; ~2 minutes for a full lap
+
+  /**
+   * RADIANS PER SECOND, NOT PER FRAME — and that distinction was reported as a
+   * bug in the shape of "the rotation feels slow".
+   *
+   * The rate used to be applied once per preRender, which ties the speed of the
+   * world to the speed of the renderer. At sixty frames a second the globe took
+   * two minutes to turn; at twenty it took six. So the spin was quietly
+   * reporting the frame rate back to the viewer as apparent speed, and every
+   * layer added to the globe slowed the planet down. Two complaints — "it is
+   * not smooth" and "the rotation is slow" — were one measurement.
+   *
+   * Driven by elapsed time, the globe turns at the same rate whatever the
+   * renderer manages, and a dropped frame costs a frame rather than a fraction
+   * of a degree.
+   */
+  const SPIN_RATE_PER_SEC = 0.054; // ~2 minutes for a full lap
+  let lastSpinAt = 0;
 
   scene.preRender.addEventListener(() => {
-    if (spinning) viewer.camera.rotate(Cartesian3.UNIT_Z, -SPIN_RATE);
+    const now = performance.now();
+    // Clamped: a tab returning from the background reports a delta of minutes,
+    // and honouring it would snap the globe to a random longitude.
+    const dt = lastSpinAt ? Math.min((now - lastSpinAt) / 1000, 0.1) : 0;
+    lastSpinAt = now;
+    if (spinning && dt > 0) {
+      viewer.camera.rotate(Cartesian3.UNIT_Z, -SPIN_RATE_PER_SEC * dt);
+    }
   });
 
   /**
@@ -2055,19 +2079,30 @@ export function createScene(container: HTMLElement): Scene {
        * A pure debounce never fires while the cursor keeps moving, and people
        * do scan a dense layer with a slow continuous drift rather than a series
        * of stops. Without a ceiling that reads as the hover being broken. With
-       * one, a sweep still gets a card about four times a second — a third of
-       * what the old timer cost — and a pause gets one straight away.
+       * one, a sweep still gets a card several times a second and a pause gets
+       * one straight away.
+       *
+       * Lowered from 250 ms with the tolerance above: together those two set
+       * the worst case for how long a card can describe the wrong mark, and a
+       * quarter of a second of confident wrongness is long enough to read.
        */
-      const MAX_WAIT_MS = 250;
+      const MAX_WAIT_MS = 120;
       /**
        * How far the cursor may drift before the card on screen is simply wrong.
        *
-       * Checked on the mousemove itself, with no pick: the cheapest way to fix
-       * a stale card is to notice the cursor has left the thing it describes
-       * and take it down immediately, rather than wait to find out what
-       * replaced it.
+       * FIVE PIXELS, NOT FOURTEEN, and the difference was the reported bug.
+       *
+       * Inside this radius the card is kept and merely repositioned, on the
+       * reasoning that the cursor is still on the same mark. Fourteen pixels is
+       * far wider than the gap between marks on a busy globe — aircraft over
+       * Europe, vessels in the Gulf — so the card for the mark you LEFT would
+       * follow the cursor onto the mark you arrived at and sit there, correct
+       * about nothing, until the ceiling below forced a fresh pick. That is
+       * exactly "it stays stuck on the first one for a while".
+       *
+       * Five pixels still absorbs hand tremor, which is all this was ever for.
        */
-      const MOVE_TOLERANCE_PX = 14;
+      const MOVE_TOLERANCE_PX = 5;
       /** Re-pick cadence while the globe turns under a cursor that is holding still. */
       const FOLLOW_MS = 220;
       /** The same, when no card is up — a late discovery costs nothing. */
