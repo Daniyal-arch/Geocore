@@ -651,6 +651,17 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [45, 212, 191],
     label: "Storm surge (tide gauges)",
   },
+  food_dependence: {
+    group: "economy",
+    // Banded on the import-dependency ratio: exporter / low / medium / high /
+    // critical. The band IS the legend a reader wants — who is exposed when
+    // the Black Sea closes — so it is the category rather than the region.
+    categoryProp: "dependence",
+    icon: "factory",
+    size: 22,
+    color: [251, 191, 36],
+    label: "Cereal import dependence",
+  },
   ukraine_frontline: {
     group: "conflict",
     // Categorised by CATEGORY rather than status: category is on all 513
@@ -1362,6 +1373,17 @@ export function rangeFor(source: string, p: Point): number {
       if (surge >= 1.0) return RANGE.ALWAYS;
       if (surge >= 0.5) return RANGE.CONTINENTAL;
       if (surge >= 0.25) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "food_dependence": {
+      // A country importing most of what it eats is the headline; one that
+      // grows its own is context. Exporters are drawn small — they are the
+      // other end of the dependence, not the exposure.
+      const pct = Number(p.props?.cereal_import_dependency_pct ?? 0);
+      if (pct >= 75) return RANGE.ALWAYS;
+      if (pct >= 50) return RANGE.CONTINENTAL;
+      if (pct >= 25) return RANGE.REGIONAL;
       return RANGE.LOCAL;
     }
 

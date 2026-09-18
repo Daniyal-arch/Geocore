@@ -143,6 +143,10 @@ func main() {
 	reg.Add(feed.NewTFR())          // US flight restrictions, 15 min (FAA; VIP rings reveal head-of-state movement)
 	reg.Add(feed.NewWaterLevels())  // storm surge, 20 min (NOAA CO-OPS tide gauges — observed minus predicted)
 
+	// Round 10 — the geopolitical expansion: dependence and state capacity.
+	// Country-level, annual, off by default. Each is a distinct question.
+	reg.Add(feed.NewFoodDependence()) // cereal import dependence, 24 h (FAOSTAT bulk — the API is dead)
+
 	// Round 8 — keyless, verified live 2026-09-16.
 	reg.Add(feed.NewTsunami())      // tsunami messages, 2 min  (NTWC + PTWC Atom, both basins)
 	reg.Add(feed.NewStormReports()) // storm reports, 10 min    (NOAA SPC; US only, ground truth)
