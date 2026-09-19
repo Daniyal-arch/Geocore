@@ -696,6 +696,17 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [56, 189, 248],
     label: "Maritime zones (EEZ)",
   },
+  mineral_concentration: {
+    group: "economy",
+    // One mark per (country, commodity) holding 5% or more of world mine
+    // output. The commodity is the legend — who holds the cobalt, who holds
+    // the rare earths — so it is the category rather than the country.
+    categoryProp: "commodity",
+    icon: "factory",
+    size: 22,
+    color: [167, 139, 250],
+    label: "Critical mineral concentration",
+  },
   ukraine_frontline: {
     group: "conflict",
     // Categorised by CATEGORY rather than status: category is on all 513
@@ -1448,6 +1459,16 @@ export function rangeFor(source: string, p: Point): number {
         return RANGE.ALWAYS;
       }
       return RANGE.REGIONAL;
+    }
+
+    case "mineral_concentration": {
+      // A country mining most of the world's supply of something is the
+      // headline; a fifth of it is context.
+      const pct = Number(p.props?.share_pct ?? 0);
+      if (pct >= 50) return RANGE.ALWAYS;
+      if (pct >= 25) return RANGE.CONTINENTAL;
+      if (pct >= 10) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
     }
 
     case "ukraine_frontline": {
