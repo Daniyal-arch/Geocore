@@ -707,6 +707,16 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [167, 139, 250],
     label: "Critical mineral concentration",
   },
+  river_basins: {
+    group: "infrastructure",
+    // Categorised by how many states share the river. A river shared by
+    // eight is a diplomatic fact; a river inside one country is geography.
+    categoryProp: "n_countries",
+    icon: "droplets",
+    size: 16,
+    color: [56, 189, 248],
+    label: "Major rivers",
+  },
   ukraine_frontline: {
     group: "conflict",
     // Categorised by CATEGORY rather than status: category is on all 513
@@ -1468,6 +1478,16 @@ export function rangeFor(source: string, p: Point): number {
       if (pct >= 50) return RANGE.ALWAYS;
       if (pct >= 25) return RANGE.CONTINENTAL;
       if (pct >= 10) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "river_basins": {
+      // Riparian count is the intelligence: a river shared by many states is
+      // visible from orbit; a single-country river needs you there.
+      const n = Number(p.props?.n_countries ?? 0);
+      if (n >= 5) return RANGE.ALWAYS;
+      if (n >= 3) return RANGE.CONTINENTAL;
+      if (n >= 2) return RANGE.REGIONAL;
       return RANGE.LOCAL;
     }
 

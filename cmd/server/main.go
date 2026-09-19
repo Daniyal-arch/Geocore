@@ -150,6 +150,7 @@ func main() {
 	reg.Add(feed.NewGovernance())           // political stability + 5 governance indicators, 24 h (World Bank WGI)
 	reg.Add(feed.NewEEZ())                  // maritime zones and boundaries, 7 d (Marine Regions v12 — joint regimes and overlapping claims)
 	reg.Add(feed.NewMineralConcentration()) // critical-mineral production shares, 7 d (World Mining Data — who holds the cobalt)
+	reg.Add(feed.NewRiverBasins())          // major rivers with riparian states, 7 d (Natural Earth — riparians derived from geometry)
 
 	// Round 8 — keyless, verified live 2026-09-16.
 	reg.Add(feed.NewTsunami())      // tsunami messages, 2 min  (NTWC + PTWC Atom, both basins)
