@@ -685,6 +685,17 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [168, 85, 247],
     label: "Political stability (WGI)",
   },
+  eez: {
+    group: "sea",
+    // Categorised by the claim type. A 200 NM zone is furniture; a joint
+    // regime or an overlapping claim is a place two states both say is
+    // theirs, which is the whole reason this layer exists.
+    categoryProp: "pol_type",
+    icon: "anchor",
+    size: 20,
+    color: [56, 189, 248],
+    label: "Maritime zones (EEZ)",
+  },
   ukraine_frontline: {
     group: "conflict",
     // Categorised by CATEGORY rather than status: category is on all 513
@@ -1427,6 +1438,16 @@ export function rangeFor(source: string, p: Point): number {
       if (band === "unstable") return RANGE.CONTINENTAL;
       if (band === "moderate") return RANGE.REGIONAL;
       return RANGE.LOCAL;
+    }
+
+    case "eez": {
+      // A disputed or jointly-managed zone is the headline from anywhere; an
+      // ordinary 200 NM zone is reference you zoom in for.
+      const pt = String(p.props?.pol_type ?? "");
+      if (p.props?.disputed === true || pt === "Joint regime" || pt === "Overlapping claim") {
+        return RANGE.ALWAYS;
+      }
+      return RANGE.REGIONAL;
     }
 
     case "ukraine_frontline": {

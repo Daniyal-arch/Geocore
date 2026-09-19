@@ -235,6 +235,7 @@ export const ROUTE_SOURCES = [
   "sigmets",
   "ukraine_frontline",
   "faa_tfr",
+  "eez",
 ];
 
 /** Feeds whose objects move — must match TrailSources in the Go store. */

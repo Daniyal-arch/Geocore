@@ -148,6 +148,7 @@ func main() {
 	reg.Add(feed.NewFoodDependence()) // cereal import dependence, 24 h (FAOSTAT bulk — the API is dead)
 	reg.Add(feed.NewSovereignDebt())  // external debt and service burden, 24 h (World Bank IDS — creditor shares)
 	reg.Add(feed.NewGovernance())     // political stability + 5 governance indicators, 24 h (World Bank WGI)
+	reg.Add(feed.NewEEZ())            // maritime zones and boundaries, 7 d (Marine Regions v12 — joint regimes and overlapping claims)
 
 	// Round 8 — keyless, verified live 2026-09-16.
 	reg.Add(feed.NewTsunami())      // tsunami messages, 2 min  (NTWC + PTWC Atom, both basins)
