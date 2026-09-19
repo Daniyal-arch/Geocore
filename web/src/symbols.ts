@@ -717,6 +717,29 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [56, 189, 248],
     label: "Major rivers",
   },
+  electricity_mix: {
+    group: "infrastructure",
+    // Categorised by the fuel that generates the most: coal, gas, hydro,
+    // nuclear, solar, wind. The global annual complement to the live ENTSO-E
+    // grid layer beside it.
+    categoryProp: "dominant_fuel",
+    icon: "zap",
+    size: 22,
+    color: [250, 204, 21],
+    label: "Electricity mix (Ember)",
+  },
+  ioda_outages: {
+    group: "cyber",
+    // Which instrument saw the drop: bgp, ping-slash24, merit-nt (darknet
+    // telescope), gtr (Google traffic). The independent academic witness
+    // beside Cloudflare's outages and OONI's censorship.
+    categoryProp: "datasource",
+    defaultOn: true,
+    icon: "wifi-off",
+    size: 24,
+    color: [251, 146, 60],
+    label: "Internet outages (IODA)",
+  },
   ukraine_frontline: {
     group: "conflict",
     // Categorised by CATEGORY rather than status: category is on all 513
@@ -1490,6 +1513,21 @@ export function rangeFor(source: string, p: Point): number {
       if (n >= 2) return RANGE.REGIONAL;
       return RANGE.LOCAL;
     }
+
+    case "electricity_mix": {
+      // Import dependence is the headline; a big fossil grid is continental
+      // context; the rest is reference you zoom in for.
+      const imp = Number(p.props?.import_share_pct ?? 0);
+      const twh = Number(p.props?.generation_twh ?? 0);
+      if (imp >= 25) return RANGE.ALWAYS;
+      if (twh >= 200 || imp >= 10) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
+
+    case "ioda_outages":
+      // A country going dark is the headline from anywhere; a region is
+      // continental — that sub-national resolution is what this layer adds.
+      return p.props?.entity_type === "country" ? RANGE.ALWAYS : RANGE.CONTINENTAL;
 
     case "ukraine_frontline": {
       // THE LINE IS THE LAYER. 276 of the 513 points are unit markers, and
