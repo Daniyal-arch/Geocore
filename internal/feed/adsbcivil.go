@@ -191,6 +191,10 @@ func (a *ADSBCivil) Fetch(ctx context.Context) ([]Point, error) {
 }
 
 func (a *ADSBCivil) tile(ctx context.Context, lat, lon float64) ([]Point, error) {
+	// The shared screening list, for the join below. Loads in the background
+	// on first use and never blocks; see SharedScreening in screening.go.
+	screening := SharedScreening(nil)
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		fmt.Sprintf(adsbFiURL, lat, lon), nil)
 	if err != nil {
@@ -277,6 +281,17 @@ func (a *ADSBCivil) tile(ctx context.Context, lat, lon float64) ([]Point, error)
 		// shown as one.
 		if e := strings.TrimSpace(ac.Emerg); e != "" && e != "none" {
 			props["emergency"] = e
+		}
+		// THE SCREENING JOIN — the same list the vessel layer consults. A
+		// registration is unique within its registry at any moment and the
+		// feeder derives it from the broadcast hex, so it is a defensible key
+		// where a vessel NAME was not; it is not welded to the airframe like an
+		// IMO, so the basis is published for the reader to weigh.
+		if hit, basis := screening.MatchAircraft(ac.Reg, ac.Hex); hit != nil {
+			for k, val := range screeningProps(hit, basis) {
+				props[k] = val
+			}
+			label = "⚠ " + label
 		}
 
 		points = append(points, Point{

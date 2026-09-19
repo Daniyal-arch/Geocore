@@ -81,18 +81,6 @@ type Vessels struct {
 	key string
 	log *slog.Logger
 
-	// THE SANCTIONS INDEX, consulted as points are built.
-	//
-	// It lives here rather than being its own layer because a designation has
-	// no position: it is a fact about a hull, and the only place it can be
-	// drawn is on the hull's own mark. See sanctions.go.
-	sanctions *SanctionsList
-	// Guards the loader: one attempt in flight at a time, and a floor on how
-	// often a failed attempt is retried. See loadSanctions.
-	sanctionsMu   sync.Mutex
-	sanctionsBusy bool
-	sanctionsTry  time.Time
-
 	mu      sync.RWMutex
 	ships   map[uint32]*vessel
 	lastErr error
@@ -106,10 +94,9 @@ func NewVessels(key string, log *slog.Logger) Source {
 		return nil
 	}
 	return &Vessels{
-		key:       key,
-		log:       log.With("source", "ais_vessels"),
-		ships:     make(map[uint32]*vessel, 4096),
-		sanctions: NewSanctionsList(),
+		key:   key,
+		log:   log.With("source", "ais_vessels"),
+		ships: make(map[uint32]*vessel, 4096),
 	}
 }
 
@@ -389,49 +376,6 @@ func aisTime(s string) time.Time {
 	return time.Now().UTC()
 }
 
-// How long to wait before trying the sanctions list again after a failure.
-//
-// Long enough not to hammer a 22 MB download, short enough that a process
-// which started during a network blip is not crippled for the rest of its
-// life.
-const sanctionsRetryAfter = 10 * time.Minute
-
-// loadSanctions brings the index up, in the background, and KEEPS TRYING.
-//
-// This was a sync.Once, and that was wrong in a way that only showed on the
-// real server: the first attempt timed out reading the body, the Once was
-// spent, and every vessel drew unflagged for the rest of the process — a
-// permanent loss of the feature caused by one transient failure. A Once is for
-// work that cannot fail. This can, so it retries.
-//
-// Never blocks Fetch, which is documented as performing no I/O.
-func (v *Vessels) loadSanctions() {
-	v.sanctionsMu.Lock()
-	if v.sanctions == nil || v.sanctions.Loaded() || v.sanctionsBusy ||
-		time.Since(v.sanctionsTry) < sanctionsRetryAfter {
-		v.sanctionsMu.Unlock()
-		return
-	}
-	v.sanctionsBusy = true
-	v.sanctionsTry = time.Now()
-	v.sanctionsMu.Unlock()
-
-	go func() {
-		defer func() {
-			v.sanctionsMu.Lock()
-			v.sanctionsBusy = false
-			v.sanctionsMu.Unlock()
-		}()
-		if err := v.sanctions.Refresh(context.Background()); err != nil {
-			v.log.Warn("sanctions list unavailable; vessels draw unflagged until the next try",
-				"err", err, "retry_in", sanctionsRetryAfter)
-			return
-		}
-		total, withIMO := v.sanctions.Count()
-		v.log.Info("sanctions list loaded", "vessels", total, "with_imo", withIMO)
-	}()
-}
-
 // Fetch returns a snapshot of the current fleet. It performs no I/O.
 func (v *Vessels) Fetch(ctx context.Context) ([]Point, error) {
 	// THE SANCTIONS LIST LOADS ONCE, IN THE BACKGROUND, AND NEVER BLOCKS THIS.
@@ -447,7 +391,13 @@ func (v *Vessels) Fetch(ctx context.Context) ([]Point, error) {
 	// right failure — an unflagged ship is a missing annotation, whereas a
 	// blocked layer is a missing layer. The list is cached for twenty hours,
 	// so this is slow exactly once.
-	v.loadSanctions()
+	// THE SCREENING INDEX, consulted as points are built.
+	//
+	// A designation has no position: it is a fact about a hull, and the only
+	// place it can be drawn is on the hull's own mark. The index is shared
+	// with the aircraft layers and loads in the background — see
+	// SharedScreening in screening.go for why it retries rather than Once.
+	screening := SharedScreening(v.log)
 
 	v.mu.RLock()
 	defer v.mu.RUnlock()
@@ -506,56 +456,43 @@ func (v *Vessels) Fetch(ctx context.Context) ([]Point, error) {
 		}
 
 		// THE JOIN. Both halves were already public and neither is worth much
-		// alone: a sanctions list is a spreadsheet, and an AIS feed is nine
+		// alone: a screening list is a spreadsheet, and an AIS feed is nine
 		// thousand anonymous dots. Together they say which designated ships are
 		// moving, and where.
 		//
-		// BY IMO NUMBER ONLY. Names were tried and the data settled it.
-		//
-		// The first version also matched on vessel name, on the reasoning that
-		// OFAC records former names and renaming is how a designated ship
-		// hides. Measured against a live stream of 6,738 vessels that produced
-		// 135 "sanctioned" marks and not one of them was real:
-		//
-		//   - 69 of the 135 sat on names carried by MORE THAN ONE vessel at the
-		//     same moment — eight live TRITONs, five MARIAs, four HYDRAs, four
-		//     ATLASes. OFAC designated at most one of each, so most of those
-		//     were provably the wrong hull.
-		//   - Ship type corroborated ZERO of them and contradicted eleven: no
-		//     name match was a tanker where OFAC listed a tanker.
-		//
-		// Ships are named from a small pool of myth and astronomy, so a name
-		// collision is the normal case rather than the exception. An IMO number
-		// is unique and is welded to the hull for life, which is exactly why it
-		// is the only key this claim rests on.
-		//
-		// The name index is still built and still tested — it is what would let
-		// a future version corroborate a rename against flag and tonnage — but
-		// nothing is published on its evidence alone. Zero honest marks beat
-		// 135 false ones.
-		if hit, exact := v.sanctions.Match(s.imo, s.name); hit != nil && exact {
-			props["sanctioned"] = true
-			// Always true now that only IMO matches are published. Kept so the
-			// client never has to assume how the match was made.
-			props["sanctioned_exact"] = exact
-			props["sanction_basis"] = "IMO number broadcast by the vessel matches an OFAC designation"
-			props["sanction_programs"] = hit.Programs
-			props["sanction_match"] = map[string]any{
-				"name": hit.Name,
-				"imo":  hit.IMO,
-				"flag": hit.Flag,
-				"type": hit.Type,
+		// BY IMO FIRST, MMSI SECOND, NEVER BY NAME. Names were tried and the
+		// data settled it: against a live stream of 6,738 vessels, name
+		// matching produced 135 "sanctioned" marks and not one was real — eight
+		// live TRITONs, five MARIAs, and ship type contradicting every one.
+		// An IMO is welded to the hull for life and is the key worth trusting.
+		// An MMSI is unique at any moment but reassigned on reflagging, which
+		// is exactly what an evading vessel does — so it is a real but weaker
+		// key, and the basis is published so the reader can weigh it. It earns
+		// its place because AIS carries the MMSI in every position report and
+		// the IMO only in the six-minute static message: an MMSI match lights
+		// up within seconds, an IMO match within minutes.
+		if screening != nil {
+			var hit *ScreenedEntity
+			basis := ""
+			if s.imo > 0 {
+				if hit = screening.MatchIMO(s.imo); hit != nil {
+					basis = "IMO"
+				}
 			}
-			if hit.Owner != "" {
-				props["sanction_owner"] = hit.Owner
+			if hit == nil && s.mmsi > 0 {
+				if hit = screening.MatchMMSI(s.mmsi); hit != nil {
+					basis = "MMSI"
+				}
 			}
-			// Former names are the evasion: a designated ship is re-registered
-			// under a new one. Showing them is how a reader sees that the
-			// vessel calling itself X today was Y when it was listed.
-			if len(hit.AKA) > 0 {
-				props["sanction_aka"] = hit.AKA
+			if hit != nil {
+				for k, val := range screeningProps(hit, basis) {
+					props[k] = val
+				}
+				// Kept for anything already reading the older vocabulary.
+				props["sanctioned"] = true
+				props["sanction_basis"] = basis
+				name = "⚠ " + name
 			}
-			name = "⚠ " + name
 		}
 
 		points = append(points, Point{

@@ -662,6 +662,29 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [251, 191, 36],
     label: "Cereal import dependence",
   },
+  sovereign_debt: {
+    group: "economy",
+    // Banded on debt service as a share of export earnings: low / elevated /
+    // high / critical. The band is the legend — who cannot make the next
+    // payment — so it is the category rather than the region.
+    categoryProp: "debt_stress",
+    icon: "chart",
+    size: 22,
+    color: [239, 68, 68],
+    label: "Sovereign debt stress",
+  },
+  governance: {
+    group: "conflict",
+    // Banded on political stability: fragile / unstable / moderate / stable.
+    // These are the ground the conflict layers' events stand on.
+    categoryProp: "stability_band",
+    icon: "shield-alert",
+    size: 22,
+    // Violet, away from the reds that ucdp_conflict, ukraine_air_alerts and
+    // ukraine_frontline already use in the same group and the same places.
+    color: [168, 85, 247],
+    label: "Political stability (WGI)",
+  },
   ukraine_frontline: {
     group: "conflict",
     // Categorised by CATEGORY rather than status: category is on all 513
@@ -1384,6 +1407,25 @@ export function rangeFor(source: string, p: Point): number {
       if (pct >= 75) return RANGE.ALWAYS;
       if (pct >= 50) return RANGE.CONTINENTAL;
       if (pct >= 25) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "sovereign_debt": {
+      // A country paying a third of its export earnings to creditors is the
+      // headline; one paying a tenth is context.
+      const pct = Number(p.props?.debt_service_pct_exports ?? 0);
+      if (pct >= 35) return RANGE.ALWAYS;
+      if (pct >= 20) return RANGE.CONTINENTAL;
+      if (pct >= 10) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "governance": {
+      // A fragile state is the headline; a stable one is context.
+      const band = String(p.props?.stability_band ?? "");
+      if (band === "fragile") return RANGE.ALWAYS;
+      if (band === "unstable") return RANGE.CONTINENTAL;
+      if (band === "moderate") return RANGE.REGIONAL;
       return RANGE.LOCAL;
     }
 

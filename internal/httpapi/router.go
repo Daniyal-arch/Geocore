@@ -260,7 +260,9 @@ func New(s *store.Store, intervals map[string]time.Duration,
 			"directly to its imagery layer; nothing is proxied or stored.",
 		Tags: []string{"Catalogue"},
 	}, func(ctx context.Context, _ *struct{}) (*listOverlaysOutput, error) {
-		ov := feed.Overlays()
+		// The geopolitical rasters live in their own file so the base catalogue
+		// stays readable; the API answers with both as one list.
+		ov := append(feed.Overlays(), feed.GeopoliticalOverlays()...)
 		out := &listOverlaysOutput{}
 		out.Body.Overlays = ov
 		out.Body.Total = len(ov)

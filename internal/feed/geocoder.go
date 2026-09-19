@@ -147,9 +147,27 @@ func (g *geocoder) resolve(ctx context.Context, id, name, cc string) (geoLoc, bo
 		coarse = append(coarse, parent)
 	}
 
+	// A COUNTRY NAME MUST RESOLVE TO A COUNTRY. The country-level feeds share
+	// a key convention, and for them the admin-place rule below is wrong in a
+	// specific and embarrassing way: "Georgia" is also a US state, "Congo" is
+	// also a point inside the other Congo, and the gazetteer's first admin hit
+	// is whichever it ranks higher that day. Both were sitting in the shared
+	// table, so the displacement, outbreak and food layers drew Georgia in
+	// Atlanta. Found by the debt feed, which checked.
+	wantCountry := strings.HasPrefix(id, "country-name:")
+	// THE ONE NAME THE STRICT RULE CANNOT SETTLE. Both Congos are countries,
+	// so demanding a country does not choose between them, and the gazetteer
+	// puts Kinshasa first for a bare "Congo". In every statistical source this
+	// project reads — World Bank, FAO, UNHCR, WHO — a bare "Congo" means
+	// Brazzaville; the other one is always spelled out as "Democratic Republic"
+	// or "Dem. Rep.". So the bare name is asked for by its full one.
+	if wantCountry && strings.EqualFold(strings.TrimSpace(name), "Congo") {
+		name = "Republic of the Congo"
+	}
+
 	try := func(qs []string, approx bool) (geoLoc, bool, bool) {
 		for _, q := range qs {
-			loc, ok, err := g.query(ctx, q, cc)
+			loc, ok, err := g.query(ctx, q, cc, wantCountry)
 			if err != nil {
 				return geoLoc{}, false, true // network trouble
 			}
@@ -249,7 +267,7 @@ var adminPlaceTypes = map[string]bool{
 	"sea": true, "bay": true, "peninsula": true, // marine warning areas
 }
 
-func (g *geocoder) query(ctx context.Context, name, cc string) (geoLoc, bool, error) {
+func (g *geocoder) query(ctx context.Context, name, cc string, wantCountry bool) (geoLoc, bool, error) {
 	g.throttle(ctx)
 
 	q := url.Values{}
@@ -297,6 +315,11 @@ func (g *geocoder) query(ctx context.Context, name, cc string) (geoLoc, bool, er
 			(cat == "place" && adminPlaceTypes[h.Type]) ||
 			adminPlaceTypes[h.AddressType]
 		if !admin {
+			continue
+		}
+		// For a country lookup nothing short of a country will do — not the
+		// state, county or city that happens to share its name.
+		if wantCountry && h.AddressType != "country" {
 			continue
 		}
 		lat, e1 := strconv.ParseFloat(h.Lat, 64)

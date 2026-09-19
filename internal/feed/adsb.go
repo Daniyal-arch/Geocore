@@ -35,23 +35,27 @@ func (a *ADSB) Interval() time.Duration { return 15 * time.Second }
 
 type adsbResponse struct {
 	AC []struct {
-		Hex      string  `json:"hex"`
-		Flight   string  `json:"flight"`   // callsign, space-padded
-		R        string  `json:"r"`        // registration
-		T        string  `json:"t"`        // ICAO type code, e.g. "C17"
-		Lat      float64 `json:"lat"`
-		Lon      float64 `json:"lon"`
-		AltBaro  any     `json:"alt_baro"` // int feet, OR the string "ground"
-		GS       float64 `json:"gs"`       // ground speed, knots
-		Track    float64 `json:"track"`    // heading, degrees
-		Squawk   string  `json:"squawk"`
-		Seen     float64 `json:"seen"`
+		Hex     string  `json:"hex"`
+		Flight  string  `json:"flight"` // callsign, space-padded
+		R       string  `json:"r"`      // registration
+		T       string  `json:"t"`      // ICAO type code, e.g. "C17"
+		Lat     float64 `json:"lat"`
+		Lon     float64 `json:"lon"`
+		AltBaro any     `json:"alt_baro"` // int feet, OR the string "ground"
+		GS      float64 `json:"gs"`       // ground speed, knots
+		Track   float64 `json:"track"`    // heading, degrees
+		Squawk  string  `json:"squawk"`
+		Seen    float64 `json:"seen"`
 	} `json:"ac"`
 	Now   int64 `json:"now"`
 	Total int   `json:"total"`
 }
 
 func (a *ADSB) Fetch(ctx context.Context) ([]Point, error) {
+	// The shared screening list, for the join below. Loads in the background
+	// on first use and never blocks; see SharedScreening in screening.go.
+	screening := SharedScreening(nil)
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, adsbMilURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("adsb: build request: %w", err)
@@ -111,6 +115,28 @@ func (a *ADSB) Fetch(ctx context.Context) ([]Point, error) {
 			label = ac.Hex
 		}
 
+		props := map[string]any{
+			"registration": ac.R,
+			"aircraft":     ac.T,
+			"speed_kt":     ac.GS,
+			"heading":      ac.Track,
+			"squawk":       ac.Squawk,
+			"on_ground":    onGround,
+		}
+		// THE SCREENING JOIN — the same list the vessel layer consults, on the
+		// aircraft side. OFAC names its aircraft by tail number (an Il-76 as
+		// "EP-GOL"), and the feeder derives the registration from the
+		// broadcast hex, so a registration is a defensible key where a vessel
+		// NAME was not: unique within its registry at any moment. It is not
+		// welded to the airframe like an IMO — re-registration changes it —
+		// so the basis is published for the reader to weigh.
+		if hit, basis := screening.MatchAircraft(ac.R, ac.Hex); hit != nil {
+			for k, val := range screeningProps(hit, basis) {
+				props[k] = val
+			}
+			label = "⚠ " + label
+		}
+
 		points = append(points, Point{
 			ID:    ac.Hex,
 			Lat:   ac.Lat,
@@ -118,14 +144,7 @@ func (a *ADSB) Fetch(ctx context.Context) ([]Point, error) {
 			Label: label,
 			Alt:   alt,
 			Time:  now,
-			Props: map[string]any{
-				"registration": ac.R,
-				"aircraft":     ac.T,
-				"speed_kt":     ac.GS,
-				"heading":      ac.Track,
-				"squawk":       ac.Squawk,
-				"on_ground":    onGround,
-			},
+			Props: props,
 		})
 	}
 

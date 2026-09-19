@@ -146,6 +146,8 @@ func main() {
 	// Round 10 — the geopolitical expansion: dependence and state capacity.
 	// Country-level, annual, off by default. Each is a distinct question.
 	reg.Add(feed.NewFoodDependence()) // cereal import dependence, 24 h (FAOSTAT bulk — the API is dead)
+	reg.Add(feed.NewSovereignDebt())  // external debt and service burden, 24 h (World Bank IDS — creditor shares)
+	reg.Add(feed.NewGovernance())     // political stability + 5 governance indicators, 24 h (World Bank WGI)
 
 	// Round 8 — keyless, verified live 2026-09-16.
 	reg.Add(feed.NewTsunami())      // tsunami messages, 2 min  (NTWC + PTWC Atom, both basins)
