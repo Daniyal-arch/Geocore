@@ -160,6 +160,7 @@ func main() {
 	reg.Add(feed.NewStateCapacity())        // reserves in months of imports + inflation/remittances/military/pop growth, 24 h (World Bank WDI)
 	reg.Add(feed.NewWaterStress())          // basin water stress, 7 d (WRI Aqueduct via Resource Watch — High and Extremely High basins only)
 	reg.Add(feed.NewWaterDependency())      // freshwater withdrawal vs internal resources, 24 h (World Bank WDI — AQUASTAT's ratio was unreachable, documented on every point)
+	reg.Add(feed.NewRIPEAtlas())            // internet measurement probes, 5.5 h (RIPE Atlas — where independent visibility exists at all)
 	reg.Add(feed.NewTransboundaryBasins())  // transboundary river basins, 7 d (TFDD — riparians and treaties per basin)
 
 	// Round 8 — keyless, verified live 2026-09-16.

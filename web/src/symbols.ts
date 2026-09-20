@@ -483,6 +483,18 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [251, 146, 60],
     label: "Rogue netblocks (Spamhaus DROP)",
   },
+  ripe_atlas: {
+    group: "cyber",
+    // Anchors are the network's own reference points; ordinary probes are
+    // the mesh around them. Either way, absence is the finding — a country
+    // with one probe is dark to independent measurement.
+    categoryProp: "kind",
+    dense: true,
+    icon: "wifi-off",
+    size: 14,
+    color: [125, 211, 252],
+    label: "RIPE Atlas probes",
+  },
   tor_exits: {
     group: "cyber",
     categoryProp: "country",
@@ -1809,6 +1821,11 @@ export function rangeFor(source: string, p: Point): number {
       // A station actually listening is worth seeing from further out than
       // one that is offline or still being commissioned.
       return p.props?.status === "Online" ? RANGE.REGIONAL : RANGE.LOCAL;
+
+    case "ripe_atlas": {
+      // An anchor is worth seeing from further out than an ordinary probe.
+      return p.props?.kind === "anchor" ? RANGE.CONTINENTAL : RANGE.LOCAL;
+    }
 
     case "malware_c2": {
       const n = Number(p.props?.servers ?? 0);
