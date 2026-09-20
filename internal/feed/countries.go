@@ -138,7 +138,7 @@ func (t *CountryTable) All() []Country {
 func countryKey(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	s = strings.TrimPrefix(s, "the ")
-	s = strings.NewReplacer(".", "", ",", "", "'", "", "’", "", "-", " ").Replace(s)
+	s = strings.NewReplacer(".", "", ",", "", "'", "", "’", "", "-", " ", "&", "and").Replace(s)
 	return strings.Join(strings.Fields(s), " ")
 }
 
@@ -248,6 +248,8 @@ var countryAliases = map[string]string{
 	"serbia and montenegro":            "SRB",
 	"serbia":                           "SRB",
 	"czechoslovakia":                   "CZE",
+	"antigua and barbuda":              "ATG",
+	"trinidad and tobago":              "TTO",
 }
 
 // Refresh downloads and indexes the table.

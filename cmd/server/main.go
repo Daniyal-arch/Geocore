@@ -163,6 +163,8 @@ func main() {
 	reg.Add(feed.NewRIPEAtlas())            // internet measurement probes, 5.5 h (RIPE Atlas — where independent visibility exists at all)
 	reg.Add(feed.NewFoodInsecurity())       // acute food insecurity by area, 6 h (FEWS NET/IPC — warms slowly; see foodinsecurity.go)
 	reg.Add(feed.NewBorderCrossings())      // land border checkpoints, 7 d (OpenStreetMap — 8,164 crossings worldwide)
+	reg.Add(feed.NewChinaProjects())        // Chinese overseas development finance, 7 d (AidData GCDF 3.0 — Beijing-to-project arcs, 52% at site)
+	reg.Add(feed.NewAlliances())            // formal military alliances, 30 d (ATOP 5.1 dyads, 2018 — defense pacts drawn, all pacts counted)
 
 	// The country table every relationship layer and /graph resolve through.
 	// Kicked off here so the first profile request finds it loaded rather
