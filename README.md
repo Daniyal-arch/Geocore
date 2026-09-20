@@ -11,7 +11,7 @@ Built for decisions, not decoration: every layer is a signal someone acts on, ev
 mark states how precisely it is placed, and anything with a time series shows it.
 
 ```
-Go 1.22+  ·  CesiumJS  ·  Vite/TypeScript  ·  67 sources  ·  ~150,000 live points  ·  no database
+Go 1.22+  ·  CesiumJS  ·  Vite/TypeScript  ·  78 sources  ·  ~150,000 live points  ·  no database
 ```
 
 ---
