@@ -1,49 +1,74 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>geocore</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c111a">
+  <meta name="description" content="GeoCore — a workspace to explore global developments and follow the evidence behind the map.">
+  <title>GeoCore · Global intelligence workspace</title>
 </head>
-<body>
-  <div id="globe-root"></div>
-  <div id="vignette"></div>
-
-  <header id="hud">
-    <div class="brand">
-      <span class="dot"></span>
-      <span class="name">geocore</span>
-      <span class="sub">live feed layer</span>
+<body data-page="explore">
+  <a class="skip-link" href="#main-content">Skip to workspace</a>
+  <div id="nav-backdrop" hidden></div>
+  <aside id="app-sidebar" aria-label="Workspace menu" hidden>
+    <a class="platform-brand" href="?page=explore" aria-label="GeoCore map"><span class="brand-symbol" data-icon="globe"></span><span class="brand-wordmark">GeoCore</span></a>
+    <nav class="primary-nav">
+      <button type="button" data-page="explore" title="Map explorer" aria-label="Map explorer" aria-current="page"><span data-icon="globe"></span><span class="nav-name">Map explorer</span><span class="rail-label">Map</span></button>
+      <button type="button" data-page="saved" title="Saved views" aria-label="Saved views"><span data-icon="bookmark"></span><span class="nav-name">Saved views</span><span class="rail-label">Saved</span><span id="saved-nav-count" class="nav-count">0</span></button>
+    </nav>
+    <div class="sidebar-bottom">
+      <button id="help-button" class="help-button" type="button" aria-label="Workspace guide" title="Workspace guide (?)"><span data-icon="help"></span><span class="nav-name">Workspace guide</span><kbd>?</kbd></button>
+      <div class="connection-card"><span class="connection-dot"></span><span><strong id="status" class="status">Connecting to sources</strong><small id="connection-detail">Checking data availability</small></span></div>
     </div>
-    <div class="searchwrap">
-      <input id="search" class="search" type="search" autocomplete="off" spellcheck="false"
-             placeholder="go to a place, or find a mark" aria-label="Search">
-      <div id="results" class="results" hidden></div>
-    </div>
-    <div id="stats" class="stats">—</div>
-    <div class="ctrls">
-      <button id="base" class="ctrl" type="button">satellite</button>
-      <button id="spin" class="ctrl" type="button" aria-pressed="true">spin</button>
-      <button id="deskbtn" class="ctrl" type="button" aria-pressed="true">desk</button>
-    </div>
-    <div id="status" class="status">connecting…</div>
-  </header>
-
-  <aside id="panel">
-    <div class="phead">Layers</div>
-    <div id="legend"></div>
-    <div class="pfoot">click to toggle</div>
   </aside>
-
-  <!-- THE DESK: what is read beside the map, not drawn on it. Headlines, the
-       markets, the odds. Tabs come from the gauge sources the server publishes. -->
-  <aside id="desk">
-    <div id="desktabs" class="desktabs"></div>
-    <div id="deskbody" class="deskbody"></div>
-  </aside>
-
-  <div id="tooltip"></div>
-
+  <div id="app-shell">
+    <header id="hud">
+      <button id="nav-toggle" class="icon-button mobile-menu" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="app-sidebar"><span data-icon="menu"></span></button>
+      <div class="breadcrumb"><strong id="breadcrumb-page">Map explorer</strong></div>
+      <div class="searchwrap"><span class="search-icon" data-icon="search"></span><input id="search" class="search" type="search" autocomplete="off" spellcheck="false" placeholder="Search places and map features…" aria-label="Search places and map features" aria-controls="results" aria-expanded="false"><kbd class="search-shortcut">Ctrl K</kbd><div id="results" class="results" aria-label="Search results" hidden></div></div>
+      <span id="utc-clock" class="utc-clock"></span>
+      <button id="save-view" class="button button-subtle top-save" type="button" aria-label="Save view" title="Save current map view"><span data-icon="bookmark-plus"></span><span>Save view</span></button>
+    </header>
+    <main id="main-content" tabindex="-1">
+      <div class="page-heading"><div><div id="page-eyebrow" class="eyebrow">THE WORLD, IN CONTEXT</div><h1 id="page-title">Global overview</h1><p id="page-description">Your starting point for a connected view of the world.</p></div><div class="page-heading-actions"><span id="today-date" class="date-label"></span><button id="page-action" class="button button-primary" type="button"><span data-icon="globe"></span>Explore the map<span data-icon="arrow-right"></span></button></div></div>
+      <div id="connection-banner" class="connection-banner" role="status" hidden><span data-icon="cloud-off"></span><div><strong>Data connection unavailable</strong><span>We’ll reconnect automatically. Previously loaded information may be out of date.</span></div><button id="retry-connection" class="button button-subtle" type="button">Try again</button></div>
+      <section id="page-overview" class="page-view" aria-label="Global overview">
+        <div id="overview-metrics" class="metric-grid"></div>
+        <div class="overview-grid">
+          <div id="overview-map-slot">
+            <section id="map-workspace" class="map-workspace" aria-label="Interactive intelligence map">
+              <div class="map-heading"><div><span class="live-dot"></span><strong id="map-title">Global situation</strong><span class="map-subtitle">Explore the signals behind the map</span></div><button id="expand-map" class="icon-button" type="button" aria-label="Open full map explorer"><span data-icon="expand"></span></button></div>
+              <div id="globe-root" aria-label="Interactive globe. Drag to navigate and scroll to zoom."></div><div id="vignette"></div>
+              <div class="map-toolbar"><button id="layer-toggle" class="button map-button" type="button" aria-expanded="true" aria-controls="panel"><span data-icon="layers"></span>Layers<span id="active-layer-count" class="mini-count">0</span></button><label class="sr-only" for="map-preset">Research focus</label><select id="map-preset"><option value="custom">Custom view</option><option value="security">Conflict &amp; security</option><option value="trade">Trade &amp; infrastructure</option><option value="climate">Climate &amp; humanitarian</option><option value="default">Default layers</option></select><div class="map-mode-control" role="group" aria-label="Map projection"><button id="mode-3d" type="button" aria-pressed="true">3D globe</button><button id="mode-2d" type="button" aria-pressed="false">2D map</button></div></div>
+              <button id="deskbtn" class="button map-button feed-toggle" type="button" aria-label="Show feeds" aria-expanded="false" aria-controls="desk"><span data-icon="panel"></span><span>Feeds</span></button>
+              <aside id="panel" aria-label="Map layers">
+                <div class="phead"><div><h2>Map layers</h2></div><button id="layers-close" class="icon-button" type="button" aria-label="Close map layers"><span data-icon="x"></span></button></div>
+                <div class="layer-search-wrap"><span data-icon="search"></span><input id="layer-search" type="search" placeholder="Find a layer…" aria-label="Filter map layers"></div>
+                <div class="layer-filter-row"><button id="layer-filter-all" class="filter-chip active" type="button" aria-pressed="true">All layers</button><button id="layer-filter-active" class="filter-chip" type="button" aria-pressed="false">Active only</button><button id="layers-clear" type="button" class="text-button">Clear</button></div>
+                <div id="legend"></div><div class="pfoot"><span data-icon="info"></span>Open a layer’s options to refine your view.</div>
+              </aside>
+              <aside id="desk" aria-label="Feeds" hidden><div class="desk-heading"><div><h2>Feeds</h2><p>Reporting &amp; indicators</p></div><button id="desk-close" class="icon-button" type="button" aria-label="Collapse feeds" title="Collapse feeds"><span data-icon="panel"></span></button></div><div id="desktabs" class="desktabs" aria-label="Choose a feed"></div><div id="deskbody" class="deskbody"></div></aside>
+              <aside id="inspector" aria-label="Selected map feature" hidden><div class="inspector-heading"><span class="eyebrow">FEATURE DETAILS</span><button id="inspector-close" class="icon-button" type="button" aria-label="Close feature details"><span data-icon="x"></span></button></div><div id="inspector-body"></div><div class="inspector-footer"><span data-icon="info"></span>Precision and source context appear where available.</div></aside>
+              <div class="map-controls"><button id="zoom-in" class="icon-button" type="button" aria-label="Zoom in"><span data-icon="plus"></span></button><button id="zoom-out" class="icon-button" type="button" aria-label="Zoom out"><span data-icon="minus"></span></button><span class="control-divider"></span><button id="reset-map" class="icon-button" type="button" aria-label="Return to global view"><span data-icon="globe"></span></button></div>
+              <div class="map-bottom"><span id="stats" class="stats">Waiting for source data</span><div class="map-bottom-actions"><button id="base" class="ctrl" type="button" title="Change the basemap">Satellite</button><button id="spin" class="ctrl off" type="button" aria-pressed="false">Auto-rotate</button><button id="share-view" class="ctrl" type="button"><span data-icon="share"></span>Share</button></div></div>
+            </section>
+          </div>
+          <section class="surface latest-panel"><div class="section-heading"><div><span class="eyebrow">FROM YOUR SOURCES</span><h2>Latest intelligence</h2></div><button type="button" class="text-button" data-page="intelligence">View all <span data-icon="arrow-right"></span></button></div><div id="overview-headlines"></div><div class="panel-note"><span data-icon="link"></span>Read the original reporting behind each headline.</div></section>
+        </div>
+        <div class="section-intro"><div><h2>Choose a research focus</h2><p>A useful set of layers, one click away.</p></div><span class="quiet-label">CONNECTED PERSPECTIVES</span></div>
+        <div id="focus-cards" class="focus-cards"></div>
+        <div class="overview-lower"><section class="surface"><div class="section-heading"><div><span class="eyebrow">KNOW YOUR COVERAGE</span><h2>Source availability</h2></div><button type="button" class="text-button" data-page="sources">Browse catalog <span data-icon="arrow-right"></span></button></div><div id="source-summary"></div></section><section class="surface"><div class="section-heading"><div><span class="eyebrow">PICK UP WHERE YOU LEFT OFF</span><h2>Your saved views</h2></div><button type="button" class="text-button" data-page="saved">View all <span data-icon="arrow-right"></span></button></div><div id="recent-views"></div></section></div>
+      </section>
+      <section id="page-explore" class="page-view" aria-label="Map explorer" hidden><div id="explore-map-slot"></div></section>
+      <section id="page-intelligence" class="page-view" aria-label="Intelligence feed" hidden><div class="content-toolbar"><div class="segmented-control" aria-label="Intelligence type"><button type="button" data-intel-tab="headlines" class="active" aria-pressed="true">Headlines</button><button type="button" data-intel-tab="indicators" aria-pressed="false">Indicators</button></div><div class="field-search"><span data-icon="search"></span><input id="intel-search" type="search" placeholder="Filter reporting…" aria-label="Filter intelligence"></div><span id="intel-count" class="quiet-label"></span></div><div id="intelligence-content"></div></section>
+      <section id="page-saved" class="page-view" aria-label="Saved views" hidden><div class="storage-note"><span data-icon="monitor"></span>Saved in this browser. Share a link to explore the same map view together.</div><div id="saved-content"></div></section>
+      <section id="page-sources" class="page-view" aria-label="Data source catalog" hidden><div id="catalog-metrics" class="catalog-metrics"></div><div class="content-toolbar"><div class="field-search"><span data-icon="search"></span><input id="source-search" type="search" placeholder="Search sources or domains…" aria-label="Search data sources"></div><label class="sr-only" for="source-domain">Filter by domain</label><select id="source-domain"><option value="all">All domains</option></select><label class="sr-only" for="source-status">Filter by availability</label><select id="source-status"><option value="all">Any availability</option><option value="available">Available</option><option value="attention">Needs attention</option><option value="waiting">Awaiting data</option></select><span id="catalog-count" class="quiet-label"></span></div><div id="source-catalog"></div></section>
+      <footer class="workspace-footer"><span>Explore with context. Follow the evidence.</span><span>Coverage and update frequency vary by source.</span></footer>
+    </main>
+  </div>
+  <div id="tooltip"></div><div id="toast" class="toast" role="status" hidden></div>
+  <dialog id="save-dialog" class="app-dialog" aria-labelledby="save-dialog-title"><form id="save-view-form"><div class="dialog-heading"><span class="dialog-symbol" data-icon="bookmark-plus"></span><button class="icon-button" type="button" data-close-dialog="save-dialog" aria-label="Close save dialog"><span data-icon="x"></span></button></div><h2 id="save-dialog-title">A view worth coming back to</h2><p>Save this map position and its selected layers to your workspace.</p><label for="view-name">View name</label><input id="view-name" maxlength="80" required placeholder="e.g. Indian Ocean infrastructure" autocomplete="off"><label for="view-note">Research note <span class="optional">optional</span></label><textarea id="view-note" maxlength="400" rows="3" placeholder="What are you following here?"></textarea><div class="dialog-footer"><span>Stored on this device</span><button class="button button-primary" type="submit">Save view<span data-icon="arrow-right"></span></button></div></form></dialog>
+  <dialog id="help-dialog" class="app-dialog guide-dialog" aria-labelledby="guide-title"><div class="dialog-heading"><span class="dialog-symbol" data-icon="globe"></span><button class="icon-button" type="button" data-close-dialog="help-dialog" aria-label="Close workspace guide"><span data-icon="x"></span></button></div><h2 id="guide-title">Find your way around GeoCore</h2><p>Start with a question. Build a view. Follow the evidence.</p><div class="guide-steps"><div><b>01</b><section><h3>Choose your perspective</h3><p>Open a research focus or use Map explorer to select individual layers.</p></section></div><div><b>02</b><section><h3>Explore the context</h3><p>Search for a place, zoom into an area and select a map feature to inspect its details.</p></section></div><div><b>03</b><section><h3>Keep your research close</h3><p>Save a view with a note, share its link, and check Data sources for availability and update cadence.</p></section></div></div><div class="guide-shortcuts"><span><kbd>Ctrl / ⌘ K</kbd> Search</span><span><kbd>Esc</kbd> Close panels</span><span><kbd>?</kbd> This guide</span></div></dialog>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -23,6 +23,7 @@ cache/
 # frontend build + deps
 web/node_modules/
 web/dist/
+web/artifacts/
 
 # runtime logs
 *.log

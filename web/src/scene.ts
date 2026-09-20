@@ -49,7 +49,9 @@ import {
   PerInstanceColorAppearance,
   PolylineColorAppearance,
   PolylineGeometry,
+  PerspectiveFrustum,
   Primitive,
+  SceneMode,
   UrlTemplateImageryProvider,
   VerticalOrigin,
   Viewer,
@@ -57,7 +59,7 @@ import {
 // NOTE: widgets.css is injected by vite-plugin-cesium in both dev and build.
 // Importing it here as well shipped the same 30 kB twice.
 
-import type { Billboard, PointPrimitive } from "cesium";
+import type { Billboard, PointPrimitive, OrthographicOffCenterFrustum } from "cesium";
 import type { Point, Route, Trail } from "./api";
 import { propagate, type OrbitElement } from "./orbits";
 import { symbolFor, sizeFor, colorFor, rangeFor, isFiltered, RANGE } from "./symbols";
@@ -163,6 +165,8 @@ export interface CameraView {
   pitch: number;
 }
 
+export type MapMode = "3d" | "2d";
+
 export interface Scene {
   viewer: Viewer;
   /** Replace every marker and line. Called on each refresh. */
@@ -204,6 +208,11 @@ export interface Scene {
   cameraView(): CameraView;
   /** Put the camera back, without animating — used when restoring a link. */
   setCameraView(v: CameraView): void;
+  mapMode(): MapMode;
+  setMapMode(mode: MapMode): void;
+  /** Resize to the available workspace, fitting distant globe views. */
+  resizeView(): void;
+  resetView(): void;
   visibleCount(): number;
   /**
    * How many primitives actually EXIST right now.
@@ -351,6 +360,9 @@ export function createScene(container: HTMLElement): Scene {
 
   const scene = viewer.scene;
   const globe = scene.globe;
+  // Keep a quiet backdrop around the research map.
+  if (scene.skyBox) scene.skyBox.show = false;
+  scene.backgroundColor = Color.fromCssColorString("#080e17");
 
   /**
    * FRAME TIME, ON SCREEN, IN DEV.
@@ -365,7 +377,7 @@ export function createScene(container: HTMLElement): Scene {
    * turns the next round of this into a measurement instead of an argument.
    * Dev only: it is a debug overlay, not part of the product.
    */
-  scene.debugShowFramesPerSecond = import.meta.env.DEV;
+  scene.debugShowFramesPerSecond = import.meta.env.DEV && new URLSearchParams(location.search).has("debug");
 
   // NO DAY/NIGHT TERMINATOR.
   // It looks superb on a marketing screenshot and it is wrong for this: half the
@@ -566,6 +578,7 @@ export function createScene(container: HTMLElement): Scene {
    * as `alignedAxis` makes rotation mean "degrees from north", everywhere.
    */
   function northAt(lat: number, lon: number): Cartesian3 {
+    if (scene.mode === SceneMode.SCENE2D) return Cartesian3.clone(Cartesian3.UNIT_Z);
     const la = lat * DEG;
     const lo = lon * DEG;
     return new Cartesian3(
@@ -630,6 +643,8 @@ export function createScene(container: HTMLElement): Scene {
    * that was.
    */
   function cameraAltitude(): number {
+    // In 2D the camera's reported height is the orthographic map width.
+    if (scene.mode === SceneMode.SCENE2D) return Math.max(1, scene.camera.positionCartographic.height * 0.5);
     return Math.max(
       1,
       Cartesian3.magnitude(scene.camera.positionWC) - Ellipsoid.WGS84.maximumRadius,
@@ -688,7 +703,7 @@ export function createScene(container: HTMLElement): Scene {
        * needs a rebuild, and rebuilding for it was the single most expensive
        * thing this file did — see below.
        */
-      const structStamp = `s${styleRevs.get(source) ?? 0}|${exaggerate}`;
+      const structStamp = `s${styleRevs.get(source) ?? 0}|${exaggerate}|${scene.mode}`;
       const dataStamp = `${stamps.get(source) ?? ""}|${points.length}`;
       // A layer built for a different altitude has the wrong marks in it, so
       // the zoom counts as a change even when nothing upstream moved.
@@ -872,7 +887,10 @@ export function createScene(container: HTMLElement): Scene {
           position,
           // Anything without an altitude of its own belongs on the surface.
           // Depth counts as ground: see heightOf.
-          heightReference: (p.alt ?? 0) <= 0 ? CLAMPED : HeightReference.NONE,
+          // Flat-map coordinates must be projected by the collection. Ground
+          // clamping caches Earth-fixed positions and can misplace 2D pins.
+          heightReference: scene.mode !== SceneMode.SCENE2D && (p.alt ?? 0) <= 0 ? CLAMPED : HeightReference.NONE,
+          disableDepthTestDistance: scene.mode === SceneMode.SCENE2D ? Number.POSITIVE_INFINITY : 0,
           scale: px / BILLBOARD_PX,
           horizontalOrigin: HorizontalOrigin.CENTER,
           verticalOrigin: VerticalOrigin.CENTER,
@@ -961,7 +979,7 @@ export function createScene(container: HTMLElement): Scene {
     // and honouring it would snap the globe to a random longitude.
     const dt = lastSpinAt ? Math.min((now - lastSpinAt) / 1000, 0.1) : 0;
     lastSpinAt = now;
-    if (spinning && dt > 0) {
+    if (spinning && dt > 0 && scene.mode === SceneMode.SCENE3D) {
       viewer.camera.rotate(Cartesian3.UNIT_Z, -SPIN_RATE_PER_SEC * dt);
     }
   });
@@ -1021,9 +1039,34 @@ export function createScene(container: HTMLElement): Scene {
   let shown = 0;
   let lastEye = Cartesian3.clone(scene.camera.positionWC, new Cartesian3());
   let cullDirty = true;
+  let lastCullHeight = 0;
+  const flatCartographic = new Cartographic();
+
+  function viewRectangle(): Rectangle | undefined {
+    if (scene.mode !== SceneMode.SCENE2D) return scene.camera.computeViewRectangle(Ellipsoid.WGS84);
+    // A flat camera has no ellipsoid horizon. Derive its extent from the
+    // orthographic frame so regional views and dateline crossings stay valid.
+    const projection = scene.mapProjection;
+    const center = projection.project(scene.camera.positionCartographic);
+    const frame = scene.camera.frustum as OrthographicOffCenterFrustum;
+    const { left, right, bottom, top } = frame;
+    if (left === undefined || right === undefined || bottom === undefined || top === undefined) return undefined;
+    const sw = projection.unproject(new Cartesian3(center.x + left, center.y + bottom, 0));
+    const ne = projection.unproject(new Cartesian3(center.x + right, center.y + top, 0));
+    const fullWidth = ne.longitude - sw.longitude >= CesiumMath.TWO_PI;
+    return new Rectangle(
+      fullWidth ? -Math.PI : CesiumMath.negativePiToPi(sw.longitude),
+      CesiumMath.clamp(sw.latitude, -Math.PI / 2, Math.PI / 2),
+      fullWidth ? Math.PI : CesiumMath.negativePiToPi(ne.longitude),
+      CesiumMath.clamp(ne.latitude, -Math.PI / 2, Math.PI / 2),
+    );
+  }
 
   function cull() {
     const eye = scene.camera.positionWC;
+    const flat = scene.mode === SceneMode.SCENE2D;
+    const altitude = cameraAltitude();
+    const bounds = flat ? viewRectangle() : undefined;
     occluder.cameraPosition = eye;
     shown = 0;
     for (const l of layers.values()) {
@@ -1041,8 +1084,9 @@ export function createScene(container: HTMLElement): Scene {
         const dx = eye.x - r.pos.x;
         const dy = eye.y - r.pos.y;
         const dz = eye.z - r.pos.z;
-        const vis =
-          dx * dx + dy * dy + dz * dz <= r.far * r.far && occluder.isPointVisible(r.pos);
+        const vis = flat
+          ? altitude <= r.far && (!bounds || Rectangle.contains(bounds, Ellipsoid.WGS84.cartesianToCartographic(r.pos, flatCartographic)))
+          : dx * dx + dy * dy + dz * dz <= r.far * r.far && occluder.isPointVisible(r.pos);
         // Cesium's show setter no-ops when the value is unchanged, so this does
         // not dirty the vertex buffer on a camera move that changes nothing.
         r.prim.show = vis;
@@ -1050,6 +1094,7 @@ export function createScene(container: HTMLElement): Scene {
       }
     }
     Cartesian3.clone(eye, lastEye);
+    lastCullHeight = altitude;
     cullDirty = false;
   }
 
@@ -1108,7 +1153,7 @@ export function createScene(container: HTMLElement): Scene {
       return;
     }
     wasNavigating = nav;
-    if (Cartesian3.equals(scene.camera.positionWC, lastEye)) return;
+    if (Cartesian3.equals(scene.camera.positionWC, lastEye) && cameraAltitude() === lastCullHeight) return;
     const now = performance.now();
     if (now - lastCullAt < (nav ? CULL_INTERVAL_MS : CULL_IDLE_MS)) return;
     lastCullAt = now;
@@ -1231,10 +1276,10 @@ export function createScene(container: HTMLElement): Scene {
   }
 
   function cameraView(): CameraView {
-    const c = Cartographic.fromCartesian(scene.camera.positionWC);
+    const c = scene.camera.positionCartographic;
     return {
-      lon: CesiumMath.toDegrees(c.longitude),
-      lat: CesiumMath.toDegrees(c.latitude),
+      lon: CesiumMath.toDegrees(CesiumMath.negativePiToPi(c.longitude)),
+      lat: CesiumMath.clamp(CesiumMath.toDegrees(c.latitude), -90, 90),
       height: c.height,
       heading: CesiumMath.toDegrees(scene.camera.heading),
       pitch: CesiumMath.toDegrees(scene.camera.pitch),
@@ -1251,6 +1296,69 @@ export function createScene(container: HTMLElement): Scene {
       },
     });
     cullDirty = true;
+  }
+
+  function mapMode(): MapMode {
+    return scene.mode === SceneMode.SCENE2D ? "2d" : "3d";
+  }
+
+  const GLOBAL_VIEW_HEIGHT = 6_000_000;
+  const WORLD_WIDTH = 2 * Math.PI * Ellipsoid.WGS84.maximumRadius;
+  function fitFlatWorld(lon = 0) {
+    const aspect = Math.max(0.1, container.clientWidth / Math.max(1, container.clientHeight));
+    setCameraView({ lon, lat: 0, height: Math.max(WORLD_WIDTH, WORLD_WIDTH * 0.5 * aspect) * 1.025, heading: 0, pitch: -90 });
+  }
+
+  function resizeView() {
+    if (!container.clientWidth || !container.clientHeight) return;
+    const before = cameraView();
+    viewer.resize();
+    if (mapMode() === "2d") {
+      // A world view stays complete as side panels change its aspect ratio.
+      if (before.height >= WORLD_WIDTH * 0.98) fitFlatWorld(before.lon);
+      else setCameraView(before);
+    } else if (before.height >= GLOBAL_VIEW_HEIGHT && before.pitch < -65 && scene.camera.frustum instanceof PerspectiveFrustum) {
+      const frustum = scene.camera.frustum;
+      const vertical = (frustum.fovy ?? Math.PI / 3) * 0.5;
+      const aspect = frustum.aspectRatio ?? container.clientWidth / container.clientHeight;
+      const horizontal = Math.atan(Math.tan(vertical) * aspect);
+      // Fit the planet into 86% of the limiting viewport dimension. Regional
+      // and street-level views keep their position and zoom instead.
+      const halfAngle = Math.atan(Math.tan(Math.min(vertical, horizontal)) * 0.86);
+      const radius = Ellipsoid.WGS84.maximumRadius;
+      setCameraView({ ...before, height: radius / Math.sin(halfAngle) - radius, pitch: -90 });
+    }
+    cullDirty = true;
+    viewer.scene.requestRender();
+  }
+
+  function setMapMode(mode: MapMode) {
+    if (mode === mapMode()) return;
+    spinning = false;
+    const before = cameraView();
+    const bounds = scene.camera.computeViewRectangle(Ellipsoid.WGS84);
+    if (mode === "2d") {
+      scene.morphTo2D(0);
+      viewer.resize();
+      if (before.height >= GLOBAL_VIEW_HEIGHT || !bounds) fitFlatWorld();
+      else viewer.camera.setView({ destination: bounds });
+    } else {
+      scene.morphTo3D(0);
+      setCameraView({ ...before, height: Math.min(16_000_000, before.height * 0.6), heading: 0, pitch: -90 });
+      resizeView();
+    }
+    cullDirty = true;
+    tierAt = 0;
+    scene.requestRender();
+  }
+
+  function resetView() {
+    spinning = false;
+    if (mapMode() === "2d") fitFlatWorld();
+    else {
+      setCameraView({ lon: 40, lat: 20, height: 16_000_000, heading: 0, pitch: -90 });
+      resizeView();
+    }
   }
 
   function builtCount(): number {
@@ -1691,7 +1799,8 @@ export function createScene(container: HTMLElement): Scene {
       const color = colorFor(source, p, sym.color);
       const bb = detail.add({
         position: Cartesian3.fromDegrees(p.lon, p.lat, heightOf(p.alt, exaggerate)),
-        heightReference: (p.alt ?? 0) <= 0 ? CLAMPED : HeightReference.NONE,
+        heightReference: scene.mode !== SceneMode.SCENE2D && (p.alt ?? 0) <= 0 ? CLAMPED : HeightReference.NONE,
+        disableDepthTestDistance: scene.mode === SceneMode.SCENE2D ? Number.POSITIVE_INFINITY : 0,
         scale: sizeFor(source, p, sym.size) / BILLBOARD_PX,
         horizontalOrigin: HorizontalOrigin.CENTER,
         verticalOrigin: VerticalOrigin.CENTER,
@@ -1721,7 +1830,7 @@ export function createScene(container: HTMLElement): Scene {
    * query would ask for more than the detail layer is meant to draw.
    */
   function viewBounds() {
-    const rect = scene.camera.computeViewRectangle(Ellipsoid.WGS84);
+    const rect = viewRectangle();
     if (!rect) return null;
     const d = 180 / Math.PI;
     return {
@@ -1916,7 +2025,6 @@ export function createScene(container: HTMLElement): Scene {
 
         const pp = orbitBillboards.add({
           position: Cartesian3.fromDegrees(pos.lon, pos.lat, orbitHeight(pos.altM)),
-          image: billboardFor(sym.icon, c),
           // SCALED DOWN HARD AT RANGE. A 96px satellite drawn at full size,
           // twelve thousand times, is the wall of icons that made the detail
           // view unreadable. About 11px at globe distance and 25px up close
@@ -1946,6 +2054,10 @@ export function createScene(container: HTMLElement): Scene {
             },
           } as unknown as Picked,
         });
+        // Share the atlas entry across satellites with the same icon and colour.
+        // Passing the canvas as `image` assigns a new texture ID per satellite,
+        // exhausting an 8192px GPU atlas when all 12,000 objects are loaded.
+        pp.setImage(`${sym.icon}|${c.join(",")}`, billboardFor(sym.icon, c));
         orbitPrims.push(pp as unknown as { position: Cartesian3; show: boolean });
       }
     }
@@ -2004,6 +2116,10 @@ export function createScene(container: HTMLElement): Scene {
     flyTo,
     cameraView,
     setCameraView,
+    mapMode,
+    setMapMode,
+    resizeView,
+    resetView,
     onCameraChange(cb) {
       cameraCbs.push(cb);
     },
@@ -2204,12 +2320,14 @@ export function createScene(container: HTMLElement): Scene {
        * whether or not the viewer was hovering anything at all.
        */
       let lastPickEye = Cartesian3.clone(scene.camera.positionWC, new Cartesian3());
+      let lastPickHeight = cameraAltitude();
       scene.preRender.addEventListener(() => {
         if (!overCanvas || !atRest || isNavigating()) return;
         const due = showing ? FOLLOW_MS : IDLE_FOLLOW_MS;
         if (performance.now() - lastPickAt < due) return;
-        if (Cartesian3.equals(scene.camera.positionWC, lastPickEye)) return;
+        if (Cartesian3.equals(scene.camera.positionWC, lastPickEye) && cameraAltitude() === lastPickHeight) return;
         Cartesian3.clone(scene.camera.positionWC, lastPickEye);
+        lastPickHeight = cameraAltitude();
         pickNow();
       });
     },
