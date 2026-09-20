@@ -719,6 +719,18 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [251, 146, 60],
     label: "Water stress (basins)",
   },
+  transboundary_basins: {
+    group: "infrastructure",
+    // Categorised by how many states share the basin. The basin is the
+    // unit, not the river: Ethiopia is a Nile basin state via the Blue Nile
+    // although the mapped Nile channel never enters it — river_basins
+    // answers that other question.
+    categoryProp: "n_countries",
+    icon: "droplets",
+    size: 20,
+    color: [94, 234, 212],
+    label: "Transboundary basins",
+  },
   mineral_concentration: {
     group: "economy",
     // One mark per (country, commodity) holding 5% or more of world mine
@@ -1532,6 +1544,15 @@ export function rangeFor(source: string, p: Point): number {
       // the view.
       if (Number(p.props?.bws_cat) === 4) return RANGE.ALWAYS;
       return RANGE.CONTINENTAL;
+    }
+
+    case "transboundary_basins": {
+      // A basin shared by eight or more states is the headline; a bilateral
+      // one is context.
+      const n = Number(p.props?.n_countries ?? 0);
+      if (n >= 8) return RANGE.ALWAYS;
+      if (n >= 4) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
     }
 
     case "mineral_concentration": {

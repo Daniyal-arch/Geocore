@@ -155,6 +155,7 @@ func main() {
 	reg.Add(feed.NewIODA())                 // internet outages by country AND region, 10 min (IODA / Georgia Tech — BGP, ping, telescope)
 	reg.Add(feed.NewStateCapacity())        // reserves in months of imports + inflation/remittances/military/pop growth, 24 h (World Bank WDI)
 	reg.Add(feed.NewWaterStress())          // basin water stress, 7 d (WRI Aqueduct via Resource Watch — High and Extremely High basins only)
+	reg.Add(feed.NewTransboundaryBasins())  // transboundary river basins, 7 d (TFDD — riparians and treaties per basin)
 
 	// Round 8 — keyless, verified live 2026-09-16.
 	reg.Add(feed.NewTsunami())      // tsunami messages, 2 min  (NTWC + PTWC Atom, both basins)

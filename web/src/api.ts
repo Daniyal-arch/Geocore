@@ -238,6 +238,7 @@ export const ROUTE_SOURCES = [
   "eez",
   "river_basins",
   "water_stress",
+  "transboundary_basins",
 ];
 
 /** Feeds whose objects move — must match TrailSources in the Go store. */
