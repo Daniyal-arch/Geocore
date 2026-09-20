@@ -1,0 +1,308 @@
+import { getGraph, type Country, type GraphEdge, type GraphLayer, type GraphProfile } from "./api";
+import { SYMBOLS } from "./symbols";
+import { icon, escapeHTML as esc } from "./ui";
+
+/**
+ * The country profile: one country, every relationship layer that touches it,
+ * and a what-if that removes a partner and shows what the bands become.
+ *
+ * The map side of the profile — which arcs and marks stay visible — is decided
+ * here (`filterRoutes`, `filterPoints`) and applied by main.ts, so the scene
+ * itself knows nothing about countries. The panel side renders into the same
+ * inspector a clicked feature uses; a profile IS a selection, just a larger
+ * one.
+ *
+ * THE WHAT-IF IS THE SERVER'S ARITHMETIC, RESTATED HONESTLY. Removing a partner
+ * re-normalises the shares the layer published (its top-N), so the remaining
+ * partners look bigger than they truly are by whatever the long tail held. The
+ * server says how much of the total the published edges cover; that figure is
+ * shown beside every band that moves, so a reader can weigh the claim.
+ */
+
+export interface ProfileDeps {
+  /** Show HTML in the inspector panel. */
+  inspect(html: string): void;
+  /** Close the inspector. */
+  clearInspector(): void;
+  /** Fly the camera somewhere. */
+  focus(lat: number, lon: number, height: number): void;
+  /** Ensure these layers are turned on and drawn. */
+  showLayers(sources: string[]): void;
+  /** Re-run the map filter after profile state changed. */
+  redraw(): void;
+  notify(message: string): void;
+}
+
+export interface ProfileState {
+  iso3: string;
+  exclude: string[];
+  close: string[];
+}
+
+const BAND_WORDS: Record<string, string> = {
+  captive: "captive to one partner",
+  concentrated: "concentrated",
+  diversified: "diversified",
+  single: "single supplier",
+  dual: "two suppliers",
+  none: "none",
+  networked: "networked",
+  few: "a few pacts",
+  isolated: "no defence pact",
+  corridor: "corridor",
+  destination: "destination",
+  origin: "origin",
+  minor: "minor",
+  major: "major presence",
+  several: "several projects",
+};
+
+const compact = (n: number) =>
+  Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(n);
+
+function money(e: GraphEdge): string {
+  if (!e.value) return "";
+  if (e.unit === "USD") return `$${compact(e.value)}`;
+  if (e.unit === "TIV m") return `${compact(e.value)}m TIV`;
+  if (e.unit === "people") return `${compact(e.value)} people`;
+  return compact(e.value);
+}
+
+export function createProfile(deps: ProfileDeps) {
+  let state: ProfileState | null = null;
+  let current: GraphProfile | null = null;
+  let loading = 0;
+
+  /** The set of ISO3 codes a partner-of-country relation reaches, for point filtering. */
+  function partners(): Set<string> {
+    const out = new Set<string>();
+    if (!current) return out;
+    out.add(current.country.iso3);
+    for (const l of current.layers) {
+      for (const e of l.outbound) out.add(e.to_iso3);
+      for (const e of l.inbound) out.add(e.from_iso3);
+    }
+    return out;
+  }
+
+  /**
+   * Keep only arcs touching the profiled country, for the relationship layers.
+   * Other layers pass through untouched: a profile narrows the arcs, it does
+   * not blank the cables.
+   */
+  function filterRoutes<T extends { props?: Record<string, unknown> }>(
+    routes: Map<string, T[]>,
+    relationshipSources: string[],
+  ): Map<string, T[]> {
+    if (!state) return routes;
+    const iso3 = state.iso3;
+    const removed = new Set(current?.excluded ?? []);
+    const closed = new Set(current?.closed ?? []);
+    const out = new Map<string, T[]>();
+    for (const [src, list] of routes) {
+      if (!relationshipSources.includes(src)) {
+        out.set(src, list);
+        continue;
+      }
+      out.set(
+        src,
+        list.filter((r) => {
+          const from = String(r.props?.from ?? "");
+          const to = String(r.props?.to ?? "");
+          if (from !== iso3 && to !== iso3) return false;
+          const other = from === iso3 ? to : from;
+          if (removed.has(other)) return false;
+          const id = String((r as { id?: string }).id ?? "");
+          return !closed.has(`${src}:${id}`);
+        }),
+      );
+    }
+    return out;
+  }
+
+  /** Keep the profiled country's own mark and its partners' marks. */
+  function filterPoints<T extends { props?: Record<string, unknown> }>(
+    data: Map<string, T[]>,
+    relationshipSources: string[],
+  ): Map<string, T[]> {
+    if (!state) return data;
+    const keep = partners();
+    for (const x of current?.excluded ?? []) keep.delete(x);
+    const out = new Map<string, T[]>();
+    for (const [src, list] of data) {
+      if (!relationshipSources.includes(src)) {
+        out.set(src, list);
+        continue;
+      }
+      out.set(
+        src,
+        list.filter((p) => {
+          const iso = String(p.props?.iso3 ?? p.props?.to ?? "");
+          return keep.has(iso);
+        }),
+      );
+    }
+    return out;
+  }
+
+  function edgeRow(e: GraphEdge, side: "out" | "in"): string {
+    const other = side === "out" ? e.to : e.from;
+    const otherISO = side === "out" ? e.to_iso3 : e.from_iso3;
+    const share = e.share_pct ? `${e.share_pct.toFixed(1)}%` : "";
+    const after =
+      e.removed
+        ? `<span class="pf-removed">removed</span>`
+        : e.share_after_pct && e.share_after_pct !== e.share_pct
+          ? `<span class="pf-after">→ ${e.share_after_pct.toFixed(1)}%</span>`
+          : "";
+    const detail = [e.year, money(e), String(e.props?.direction ?? e.props?.alliance_type ?? e.props?.status ?? "")]
+      .filter(Boolean)
+      .join(" · ");
+    return `<li class="pf-edge${e.removed ? " is-removed" : ""}">
+      <button type="button" class="pf-partner" data-profile="${esc(otherISO)}" title="Open ${esc(other)}">${esc(other)}</button>
+      <span class="pf-share">${share} ${after}</span>
+      <span class="pf-detail">${esc(detail)}</span>
+      <button type="button" class="pf-cut" data-exclude="${esc(otherISO)}" aria-label="What if ${esc(other)} is removed" title="Remove ${esc(other)} from every layer">${icon("x")}</button>
+    </li>`;
+  }
+
+  function layerBlock(l: GraphLayer): string {
+    const sym = SYMBOLS[l.source];
+    const color = sym?.color ? `rgb(${sym.color.join(",")})` : "currentColor";
+    const moved = l.band_after && l.band_after !== l.band;
+    const band = l.band
+      ? `<span class="pf-band${moved ? " moved" : ""}">${esc(BAND_WORDS[l.band] ?? l.band)}${
+          moved ? ` ${icon("arrow-right")} <b>${esc(BAND_WORDS[l.band_after!] ?? l.band_after)}</b>` : ""
+        }</span>`
+      : "";
+    const cov = l.coverage_pct ? `<small class="pf-cov">published edges cover ${l.coverage_pct.toFixed(0)}% of total</small>` : "";
+    const out = l.outbound.length
+      ? `<h4>Outbound <span>${l.outbound.length}</span></h4><ul class="pf-edges">${l.outbound.slice(0, 12).map((e) => edgeRow(e, "out")).join("")}</ul>`
+      : "";
+    const inn = l.inbound.length
+      ? `<h4>Inbound <span>${l.inbound.length}</span></h4><ul class="pf-edges">${l.inbound.slice(0, 12).map((e) => edgeRow(e, "in")).join("")}</ul>`
+      : "";
+    return `<section class="pf-layer" style="--pf:${color}">
+      <header><i></i><h3>${esc(l.label)}</h3>${band}</header>
+      ${cov}
+      ${out}${inn}
+    </section>`;
+  }
+
+  function render() {
+    if (!state) return;
+    if (!current) {
+      deps.inspect(`<div class="pf"><div class="pf-head"><span class="eyebrow">COUNTRY PROFILE</span><h2>${esc(state.iso3)}</h2><p>Loading relationships…</p></div></div>`);
+      return;
+    }
+    const c: Country = current.country;
+    const excluded = current.excluded ?? [];
+    const chips = excluded.length
+      ? `<div class="pf-whatif"><span class="eyebrow">WHAT IF · REMOVED</span>${excluded
+          .map((x) => `<button type="button" class="pf-chip" data-restore="${esc(x)}" title="Put ${esc(x)} back">${esc(x)} ${icon("x")}</button>`)
+          .join("")}<button type="button" class="text-button" data-restore="*">Reset</button></div>`
+      : `<p class="pf-hint">Click ${icon("x")} beside any partner to see what the bands become without it.</p>`;
+    const layers = current.layers.length
+      ? current.layers.map(layerBlock).join("")
+      : `<p class="pf-empty">No relationship layer has an edge for ${esc(c.name)} yet. Layers fill in as their sources finish loading.</p>`;
+    deps.inspect(`<div class="pf">
+      <div class="pf-head">
+        <span class="eyebrow">COUNTRY PROFILE</span>
+        <h2>${esc(c.name)} <small>${esc(c.iso3)}</small></h2>
+        <p>${esc([c.capital, c.region, c.income].filter(Boolean).join(" · "))} · ${current.edges} relationship${current.edges === 1 ? "" : "s"}</p>
+        <div class="pf-actions">
+          <button type="button" class="button button-subtle" data-profile-fly>${icon("globe")}Centre map</button>
+          <button type="button" class="button button-subtle" data-profile-close>${icon("x")}Close profile</button>
+        </div>
+      </div>
+      ${chips}
+      ${layers}
+      <p class="pf-note">${esc(current.note)}</p>
+    </div>`);
+  }
+
+  async function load() {
+    if (!state) return;
+    const my = ++loading;
+    try {
+      const p = await getGraph(state.iso3, { exclude: state.exclude, close: state.close });
+      if (my !== loading || !state) return;
+      current = p;
+      render();
+      deps.redraw();
+    } catch (err) {
+      if (my !== loading) return;
+      deps.notify(`Profile unavailable: ${(err as Error).message}`);
+      if (!current) close();
+    }
+  }
+
+  function open(iso3: string, relationshipSources: string[]) {
+    const code = iso3.toUpperCase();
+    if (state?.iso3 === code) return;
+    state = { iso3: code, exclude: [], close: [] };
+    current = null;
+    render();
+    deps.showLayers(relationshipSources);
+    void load().then(() => {
+      if (current && current.country.lat) deps.focus(current.country.lat, current.country.lon, 9_000_000);
+    });
+  }
+
+  function close() {
+    if (!state) return;
+    state = null;
+    current = null;
+    loading++;
+    deps.clearInspector();
+    deps.redraw();
+  }
+
+  function exclude(iso3: string) {
+    if (!state || state.exclude.includes(iso3)) return;
+    state.exclude.push(iso3);
+    void load();
+  }
+
+  function restore(iso3: string) {
+    if (!state) return;
+    state.exclude = iso3 === "*" ? [] : state.exclude.filter((x) => x !== iso3);
+    void load();
+  }
+
+  // Delegated clicks inside the inspector.
+  document.addEventListener("click", (event) => {
+    const el = (event.target as Element).closest<HTMLElement>(
+      "[data-profile], [data-exclude], [data-restore], [data-profile-close], [data-profile-fly]",
+    );
+    if (!el) return;
+    if (el.dataset.profile !== undefined && el.dataset.profile !== "") {
+      event.preventDefault();
+      open(el.dataset.profile, deps_sources);
+    } else if (el.dataset.exclude) {
+      exclude(el.dataset.exclude);
+    } else if (el.dataset.restore) {
+      restore(el.dataset.restore);
+    } else if (el.hasAttribute("data-profile-close")) {
+      close();
+    } else if (el.hasAttribute("data-profile-fly") && current?.country.lat) {
+      deps.focus(current.country.lat, current.country.lon, 9_000_000);
+    }
+  });
+
+  // The relationship sources are supplied by main.ts on first open and
+  // remembered for the delegated partner buttons.
+  let deps_sources: string[] = [];
+
+  return {
+    open(iso3: string, relationshipSources: string[]) {
+      deps_sources = relationshipSources;
+      open(iso3, relationshipSources);
+    },
+    close,
+    active: () => state?.iso3 ?? null,
+    state: () => state,
+    filterRoutes,
+    filterPoints,
+  };
+}

@@ -1,4 +1,9 @@
 import "./style.css";
+import "./workspace.css";
+import { createWorkspace, PRESETS, type Preset } from "./workspace";
+import { createProfile } from "./profile";
+import { safeURL, ageLabel } from "./ui";
+import { observeMapViewport } from "./viewport";
 
 import {
   listFeeds,
@@ -11,6 +16,9 @@ import {
   getBbox,
   getElements,
   searchPlaces,
+  listCountries,
+  GRAPH_SOURCES,
+  type Country,
   type Place,
   type Point,
   type Trail,
@@ -36,7 +44,7 @@ import {
   periodsOf,
 } from "./symbols";
 import { billboardFor, blankIcons, hasIcon, ICON_NAMES } from "./billboards";
-import { createScene, type Picked } from "./scene";
+import { createScene, type Picked, type MapMode } from "./scene";
 import type { OrbitElement } from "./orbits";
 import type { Gauge } from "./api";
 
@@ -55,7 +63,7 @@ const state = {
    * lives in the satellite panel; see the altitude row in renderLegend.
    */
   exaggerate: true,
-  spinning: true,
+  spinning: false,
   /** Per-source updated_at, so unchanged layers are never rebuilt. */
   stamps: new Map<string, string>(),
   overlays: [] as Overlay[],
@@ -136,8 +144,22 @@ function dueSources(): string[] {
  * not catch that across a function boundary; the blank globe does.
  */
 let linkedLayers: Set<string> | null = null;
+/** The country profile, created once the workspace exists (it renders into the inspector). */
+let profile: ReturnType<typeof createProfile> | undefined;
+/** The country table, for search and for turning a clicked mark's country into a profile. */
+let countries: Country[] = [];
+const countryByName = new Map<string, Country>();
+const countryByISO3 = new Map<string, Country>();
+/** A profile requested by the link before data arrived; opened once the table loads. */
+let pendingProfile: string | null = null;
+let workspace: ReturnType<typeof createWorkspace> | undefined;
+let mapViewport: ReturnType<typeof observeMapViewport> | undefined;
+let activePreset: Preset | null = null;
+let layerQuery = "";
+let activeLayersOnly = false;
 
 const scene = createScene(document.getElementById("globe-root")!);
+scene.setSpinning(false);
 
 /**
  * The link is read as soon as there is a camera to point, and before any data
@@ -145,24 +167,44 @@ const scene = createScene(document.getElementById("globe-root")!);
  * visibly starts somewhere else and then jumps to where it was asked for.
  */
 readLink();
+if (!new URLSearchParams(location.hash.slice(1)).has("v")) {
+  if (scene.mapMode() === "2d") scene.resetView();
+  else scene.setCameraView({ lon: 40, lat: 20, height: 16_000_000, heading: 0, pitch: -90 });
+}
 
 function render() {
+  scene.setOrbits(state.orbits, state.visible.has("satellites"));
   // The stamp folds in the style revision: a layer restyled by the viewer has
   // not changed upstream, so without this the rebuild would be skipped and the
   // new colours would never appear.
   // The style revision is passed SEPARATELY rather than folded into the data
   // stamp: restyling has to rebuild every marker, whereas a plain refresh only
   // moves them, and mashing the two into one string made them indistinguishable.
+  // A profile narrows the relationship layers to one country's marks and
+  // arcs. The stamp carries the profile state so the scene rebuilds those
+  // layers when the country or the what-if changes, not only when upstream
+  // data does.
+  const pf = profile?.state();
+  const data = profile ? profile.filterPoints(state.data, GRAPH_SOURCES) : state.data;
+  let stamps = state.stamps;
+  if (pf) {
+    stamps = new Map(state.stamps);
+    const tag = `|pf:${pf.iso3}:${pf.exclude.join("+")}:${pf.close.join("+")}`;
+    for (const src of GRAPH_SOURCES) stamps.set(src, (state.stamps.get(src) ?? "") + tag);
+  }
   scene.sync(
-    state.data,
+    data,
     state.trails,
     state.visible,
     state.exaggerate,
-    state.stamps,
+    stamps,
     state.styleRev,
   );
+  if (state.routes.size) scene.setRoutes(profile ? profile.filterRoutes(state.routes, GRAPH_SOURCES) : state.routes);
   renderLegend();
   renderStats();
+  workspace?.update(state);
+  writeLink();
 }
 
 // ------------------------------------------------------------------- panels
@@ -172,6 +214,25 @@ const statusEl = document.getElementById("status")!;
 const tip = document.getElementById("tooltip")!;
 const spinBtn = document.getElementById("spin") as HTMLButtonElement;
 const baseBtn = document.getElementById("base") as HTMLButtonElement;
+
+function updateMapModeControls() {
+  const mode = scene.mapMode();
+  document.body.dataset.mapMode = mode;
+  document.getElementById("mode-3d")!.setAttribute("aria-pressed", String(mode === "3d"));
+  document.getElementById("mode-2d")!.setAttribute("aria-pressed", String(mode === "2d"));
+  document.getElementById("globe-root")!.setAttribute("aria-label", mode === "2d" ? "Interactive 2D map. Drag to pan and scroll to zoom." : "Interactive globe. Drag to navigate and scroll to zoom.");
+}
+for (const mode of ["3d", "2d"] as MapMode[]) {
+  document.getElementById(`mode-${mode}`)!.onclick = () => {
+    stopSpin();
+    clearSelection();
+    setDetail(null);
+    scene.setMapMode(mode);
+    updateMapModeControls();
+    render();
+  };
+}
+updateMapModeControls();
 
 function stopSpin() {
   if (!state.spinning) return;
@@ -232,6 +293,7 @@ function saveCollapsed() {
 }
 
 function renderLegend() {
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.layerFocus : undefined;
   legendEl.innerHTML = "";
 
   // LAYERS UNDER CATEGORY HEADINGS, in the order GROUPS declares. A heading
@@ -241,12 +303,14 @@ function renderLegend() {
     // Gauge sources are read on the desk, not toggled here. A heading whose
     // only members are gauges — Economy, today — is not drawn at all.
     const members = state.sources.filter(
-      (src) => (SYMBOLS[src] ?? DEFAULT_SYMBOL).group === g.id && !isGaugeSource(src),
+      (src) => (SYMBOLS[src] ?? DEFAULT_SYMBOL).group === g.id && !isGaugeSource(src)
+        && (!activeLayersOnly || state.visible.has(src))
+        && `${SYMBOLS[src]?.label ?? src} ${src} ${g.label}`.toLowerCase().includes(layerQuery),
     );
     if (!members.length) continue;
 
     const onCount = members.filter((src) => state.visible.has(src)).length;
-    const folded = state.collapsed.has(g.id);
+    const folded = !layerQuery && state.collapsed.has(g.id);
 
     const head = document.createElement("div");
     head.className = `lgroup${folded ? " folded" : ""}`;
@@ -279,6 +343,7 @@ function renderLegend() {
       } else {
         for (const src of members) state.visible.add(src);
       }
+      customView();
       render();
     };
     head.appendChild(all);
@@ -288,6 +353,8 @@ function renderLegend() {
     for (const source of members) legendEl.appendChild(layerRow(source));
   }
   renderOverlays();
+  if (!legendEl.childElementCount) legendEl.innerHTML = '<div class="gempty">No layers match. Try another search or show all layers.</div>';
+  if (focused) [...legendEl.querySelectorAll<HTMLElement>('[data-layer-focus]')].find(el => el.dataset.layerFocus === focused)?.focus({ preventScroll: true });
   renderDesk();
 }
 
@@ -311,6 +378,7 @@ function layerRow(source: string): HTMLElement {
     const row = document.createElement("button");
     row.className = `legend-row${on ? "" : " off"}`;
     row.type = "button";
+    row.dataset.layerFocus = source;
     row.setAttribute("aria-pressed", String(on));
     row.appendChild(iconChip(source));
 
@@ -360,6 +428,7 @@ function layerRow(source: string): HTMLElement {
 
     row.onclick = () => {
       on ? state.visible.delete(source) : state.visible.add(source);
+      customView();
       // Turning a layer off also drops it out of detail — a detail view of a
       // hidden layer is a contradiction the user cannot see or undo.
       if (!state.visible.has(source) && state.detail === source) setDetail(null);
@@ -368,7 +437,11 @@ function layerRow(source: string): HTMLElement {
 
     // A disclosure, not a mystery glyph. The previous control was a bare ◎
     // that gave no clue what it did or that colours were configurable at all.
-    const more = document.createElement("span");
+    const more = document.createElement("button");
+    more.type = "button";
+    more.dataset.layerFocus = `${source}-options`;
+    more.setAttribute("aria-label", `${sym.label} layer options`);
+    more.setAttribute("aria-expanded", String(state.expanded === source));
     more.className = `more${state.expanded === source ? " open" : ""}`;
     more.textContent = state.expanded === source ? "▾" : "▸";
     more.title = "Layer options: colour by, key, load all in view";
@@ -377,9 +450,10 @@ function layerRow(source: string): HTMLElement {
       state.expanded = state.expanded === source ? null : source;
       renderLegend();
     };
-    row.appendChild(more);
-
-    frag.appendChild(row);
+    const controls = document.createElement("div");
+    controls.className = "layer-row-controls";
+    controls.append(row, more);
+    frag.appendChild(controls);
     if (state.expanded === source) frag.appendChild(layerPanel(source));
   }
   return frag;
@@ -404,13 +478,18 @@ const deskBtn = document.getElementById("deskbtn") as HTMLButtonElement;
 function deskPref(): { open: boolean; tab: string } {
   try {
     const raw = localStorage.getItem("geocore.desk");
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const value = JSON.parse(raw);
+      if (value && typeof value.open === "boolean" && typeof value.tab === "string") return value;
+    }
   } catch {
     /* start with defaults */
   }
-  return { open: window.innerWidth > 1100, tab: "" };
+  return { open: false, tab: "" };
 }
 const desk = deskPref();
+// Keep reporting alongside the desktop map; compact screens open it on demand.
+desk.open = window.innerWidth > 760;
 
 function saveDesk() {
   try {
@@ -422,12 +501,21 @@ function saveDesk() {
 
 function renderDesk() {
   const tabs = state.sources.filter(isGaugeSource);
-  deskEl.hidden = !desk.open || tabs.length === 0;
-  deskBtn.setAttribute("aria-pressed", String(desk.open));
-  deskBtn.classList.toggle("off", !desk.open);
+  const inspecting = !document.getElementById("inspector")!.hidden;
+  deskEl.hidden = !desk.open || inspecting;
+  deskBtn.hidden = desk.open || inspecting;
+  deskBtn.setAttribute("aria-expanded", String(!deskEl.hidden));
+  document.body.classList.toggle("feeds-open", !deskEl.hidden);
   if (deskEl.hidden) return;
 
-  if (!tabs.includes(desk.tab)) desk.tab = tabs[0];
+  if (!tabs.includes(desk.tab)) desk.tab = tabs.includes("headlines") ? "headlines" : tabs[0] ?? "";
+  const scroll = deskBodyEl.scrollTop;
+  const focus = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.feed : undefined;
+  if (!tabs.length) {
+    deskTabsEl.replaceChildren();
+    deskBodyEl.innerHTML = '<div class="gstrip"><div class="gempty">Headlines and indicators will appear as their sources connect.</div></div>';
+    return;
+  }
 
   deskTabsEl.innerHTML = "";
   for (const src of tabs) {
@@ -435,10 +523,13 @@ function renderDesk() {
     const b = document.createElement("button");
     b.type = "button";
     b.className = `desktab${src === desk.tab ? " on" : ""}`;
+    b.dataset.feed = src;
+    b.setAttribute("aria-pressed", String(src === desk.tab));
     const n = state.gauges.get(src)?.length ?? 0;
     b.innerHTML = `${esc(sym.desk ?? sym.label)}<span class="deskn">${n || ""}</span>`;
     b.onclick = () => {
       desk.tab = src;
+      deskBodyEl.scrollTop = 0;
       saveDesk();
       renderDesk();
     };
@@ -446,13 +537,24 @@ function renderDesk() {
   }
   deskBodyEl.innerHTML = "";
   deskBodyEl.appendChild(gaugeStrip(desk.tab));
+  deskBodyEl.scrollTop = scroll;
+  if (focus) [...deskTabsEl.querySelectorAll<HTMLButtonElement>('button')].find(button => button.dataset.feed === focus)?.focus({ preventScroll: true });
 }
 
 deskBtn.onclick = () => {
   desk.open = !desk.open;
+  if (desk.open) {
+    workspace?.navigate("explore");
+    clearSelection();
+    if (window.innerWidth < 1100 && !document.getElementById("panel")!.hidden) document.getElementById("layers-close")!.click();
+  }
   saveDesk();
   renderDesk();
 };
+
+window.matchMedia('(max-width: 760px)').addEventListener('change', event => {
+  if (event.matches) { desk.open = false; renderDesk(); }
+});
 
 /**
  * The strip: one line per gauge — label, value, change — and the week as
@@ -471,14 +573,15 @@ function gaugeStrip(source: string): HTMLElement {
     box.appendChild(h);
   }
   if (!gauges.length) {
-    box.innerHTML = `<div class="gempty">loading…</div>`;
+    box.innerHTML = `<div class="gempty">No observations available yet. Check this source in the data catalog.</div>`;
     return box;
   }
   for (const g of gauges) {
-    const row = document.createElement(g.link ? "a" : "div");
+    const href = safeURL(g.link);
+    const row = document.createElement(href ? "a" : "div");
     row.className = "grow";
-    if (g.link) {
-      (row as HTMLAnchorElement).href = g.link;
+    if (href) {
+      (row as HTMLAnchorElement).href = href;
       (row as HTMLAnchorElement).target = "_blank";
       (row as HTMLAnchorElement).rel = "noopener";
     }
@@ -517,10 +620,7 @@ function gaugeStrip(source: string): HTMLElement {
 }
 
 function ageOf(iso: string): string {
-  const mins = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
-  if (mins < 60) return `${mins} min ago`;
-  const h = Math.round(mins / 60);
-  return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
+  return ageLabel(iso);
 }
 
 function fmtValue(v: number, unit?: string): string {
@@ -555,6 +655,7 @@ function sparkBars(series: Record<string, number>): string {
 function renderOverlays() {
   for (const ov of state.overlays) {
     const on = state.overlaysOn.has(ov.id);
+    if ((activeLayersOnly && !on) || !`${ov.label} ${ov.description} raster`.toLowerCase().includes(layerQuery)) continue;
     const row = document.createElement("button");
     row.className = `legend-row raster${on ? "" : " off"}`;
     row.type = "button";
@@ -580,6 +681,7 @@ function renderOverlays() {
       else state.overlaysOn.delete(ov.id);
       scene.showOverlay(ov.id, next);
       renderLegend();
+      writeLink();
     };
     legendEl.appendChild(row);
   }
@@ -919,15 +1021,10 @@ function renderStats() {
   // Say what is being withheld rather than quietly dropping it. "312 of 954
   // shown" is information; a silently thinned map is a lie of omission.
   const shown = scene.visibleCount();
-  // BUILT is the number that decides the frame rate, and it used to be
-  // invisible. The globe drew about 3,900 marks out of 63,000 primitives it
-  // had created and uploaded — and nothing on screen said so, so the cost was
-  // impossible to notice and impossible to argue about.
-  const built = scene.builtCount();
   const drawn =
     shown < total
-      ? `${shown.toLocaleString()} of ${total.toLocaleString()} shown · ${built.toLocaleString()} built`
-      : `${total.toLocaleString()} points · ${built.toLocaleString()} built`;
+      ? `${shown.toLocaleString()} of ${total.toLocaleString()} shown`
+      : `${total.toLocaleString()} mapped records`;
   const layers = state.sources.filter((s) => !isGaugeSource(s));
   const on = layers.filter((s) => state.visible.has(s)).length;
   statsEl.textContent = `${drawn} · ${on}/${layers.length} layers`;
@@ -937,6 +1034,15 @@ function renderStats() {
 scene.onCameraChange(() => {
   renderStats();
   writeLink();
+});
+// Visibility settles during Cesium's render, after camera.changed. Keep the
+// count current after a projection switch or initial data load as well.
+let lastShownCount = -1;
+scene.viewer.scene.postRender.addEventListener(() => {
+  const count = scene.visibleCount();
+  if (count === lastShownCount) return;
+  lastShownCount = count;
+  renderStats();
 });
 
 function setStatus(text: string, kind: "ok" | "warn" | "err" = "ok") {
@@ -962,6 +1068,24 @@ function altText(alt: number | undefined): string {
 }
 
 /** Escape anything that reaches innerHTML — feed labels are upstream text. */
+/**
+ * Which country a mark belongs to, as ISO3, or "" when it is not a country
+ * mark. Relationship layers carry the code; annual country layers carry the
+ * name; anything else (a ship, a quake) carries neither.
+ */
+function countryOf(props: Record<string, unknown> | undefined): string {
+  if (!props) return "";
+  for (const k of ["iso3", "to", "recipient_iso3", "reporter_iso3"]) {
+    const v = String(props[k] ?? "").toUpperCase();
+    if (v.length === 3 && countryByISO3.has(v)) return v;
+  }
+  for (const k of ["country", "reporter", "recipient", "state", "name"]) {
+    const v = String(props[k] ?? "").trim().toLowerCase();
+    if (v && countryByName.has(v)) return countryByName.get(v)!.iso3;
+  }
+  return "";
+}
+
 function esc(v: unknown): string {
   return String(v).replace(/[&<>"]/g, (c) =>
     c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&quot;",
@@ -1050,19 +1174,30 @@ function describe(hit: Picked, limit: number): string {
   const p = hit.point;
   if (!p) return "";
   const sym = symbolFor(hit.source, p);
+  // A mark that belongs to a country can open that country's profile. The
+  // relationship layers say so outright (iso3 / to); the country-level layers
+  // name the country, which the table turns into a code. Hover (small limit)
+  // stays a glance; the button appears on the click.
+  const iso3 = countryOf(p.props);
+  const profileBtn =
+    iso3 && limit > 8
+      ? `<button type="button" class="button button-subtle pf-open" data-profile="${esc(iso3)}">${esc(countryByISO3.get(iso3)?.name ?? iso3)} profile</button>`
+      : "";
   return `
     <div class="ttitle">${esc(p.label || p.id)}</div>
     <div class="tkind">${esc(sym.label)}</div>
     <div class="tcoord">${p.lat.toFixed(2)}, ${p.lon.toFixed(2)}${altText(p.alt)}</div>
+    ${profileBtn}
     ${imageRow(p.props, p.time)}
     ${seriesRows(hit.source, p)}
     ${propRows(p.props, limit)}`;
 }
 
 function placeTip(x: number, y: number) {
+  const bounds = document.getElementById("globe-root")!.getBoundingClientRect();
   tip.style.display = "block";
-  tip.style.left = `${Math.min(x + 16, window.innerWidth - 320)}px`;
-  tip.style.top = `${Math.min(y + 16, window.innerHeight - 260)}px`;
+  tip.style.left = `${Math.max(8, Math.min(bounds.left + x + 16, window.innerWidth - tip.offsetWidth - 12))}px`;
+  tip.style.top = `${Math.max(8, Math.min(bounds.top + y + 16, window.innerHeight - tip.offsetHeight - 12))}px`;
 }
 
 /**
@@ -1073,8 +1208,19 @@ function placeTip(x: number, y: number) {
  */
 let pinned: Picked | null = null;
 
-scene.onSelect((hit, x, y) => {
+function clearSelection() {
+  pinned = null;
+  scene.focusOrbit(null);
+  tip.style.display = "none";
+  workspace?.clearInspector();
+  renderDesk();
+}
+
+scene.onSelect((hit) => {
   pinned = hit;
+  // A profile is a selection too; picking something else replaces it, and
+  // the arcs it had narrowed come back.
+  if (hit && profile?.active()) profile.close();
 
   // Clicking a satellite draws its orbit, and clicking away clears it. This is
   // how the path feature is discovered: the space stations show one unprompted,
@@ -1084,13 +1230,12 @@ scene.onSelect((hit, x, y) => {
   );
 
   if (!hit) {
-    tip.classList.remove("pinned");
-    tip.style.display = "none";
+    clearSelection();
     return;
   }
-  tip.innerHTML = describe(hit, 12);
-  tip.classList.add("pinned");
-  placeTip(x, y);
+  tip.style.display = "none";
+  workspace?.inspect(describe(hit, 25));
+  renderDesk();
 });
 
 /**
@@ -1135,7 +1280,8 @@ const resultsEl = document.getElementById("results")!;
 
 type Hit =
   | { kind: "mark"; label: string; sub: string; lat: number; lon: number }
-  | { kind: "place"; label: string; sub: string; place: Place };
+  | { kind: "place"; label: string; sub: string; place: Place }
+  | { kind: "country"; label: string; sub: string; iso3: string };
 
 let hits: Hit[] = [];
 let cursor = -1;
@@ -1146,6 +1292,14 @@ function localHits(q: string): Hit[] {
   const needle = q.toLowerCase();
   const out: Hit[] = [];
   const exact: Hit[] = [];
+  // Countries first: a profile is the richest answer to a country's name,
+  // and the table is small enough to scan on every keystroke.
+  for (const c of countries) {
+    if (c.name.toLowerCase().startsWith(needle) || c.iso3.toLowerCase() === needle) {
+      exact.push({ kind: "country", label: c.name, sub: "Country profile", iso3: c.iso3 });
+      if (exact.length >= 3) break;
+    }
+  }
   for (const src of state.visible) {
     const pts = state.data.get(src);
     if (!pts) continue;
@@ -1174,6 +1328,7 @@ function localHits(q: string): Hit[] {
 
 function renderResults() {
   resultsEl.innerHTML = "";
+  searchEl.setAttribute("aria-expanded", String(hits.length > 0));
   if (!hits.length) {
     resultsEl.hidden = true;
     return;
@@ -1196,7 +1351,10 @@ function renderResults() {
 function go(i: number) {
   const h = hits[i];
   if (!h) return;
-  if (h.kind === "mark") {
+  workspace?.navigate("explore");
+  if (h.kind === "country") {
+    profile?.open(h.iso3, GRAPH_SOURCES);
+  } else if (h.kind === "mark") {
     scene.flyTo({ lat: h.lat, lon: h.lon });
   } else {
     const p = h.place;
@@ -1219,6 +1377,9 @@ function go(i: number) {
 }
 
 function closeResults() {
+  ++searchSeq;
+  clearTimeout(searchTimer);
+  searchEl.setAttribute("aria-expanded", "false");
   hits = [];
   cursor = -1;
   resultsEl.hidden = true;
@@ -1262,6 +1423,7 @@ searchEl.addEventListener("input", () => {
       if (!hits.length) {
         resultsEl.innerHTML = '<div class="rnone">nothing found</div>';
         resultsEl.hidden = false;
+        searchEl.setAttribute("aria-expanded", "true");
         return;
       }
       if (cursor < 0) cursor = 0;
@@ -1274,6 +1436,7 @@ searchEl.addEventListener("input", () => {
 
 searchEl.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    e.stopPropagation();
     closeResults();
     searchEl.blur();
     return;
@@ -1313,13 +1476,18 @@ document.addEventListener("pointerdown", (e) => {
  */
 function writeLink() {
   const v = scene.cameraView();
-  const on = [...state.visible].sort().join(",");
+  const on = [...(state.sources.length ? state.visible : linkedLayers ?? state.visible)].sort().join(",");
   const parts = [
     `v=${v.lon.toFixed(4)},${v.lat.toFixed(4)},${Math.round(v.height)},` +
       `${v.heading.toFixed(1)},${v.pitch.toFixed(1)}`,
   ];
-  if (on) parts.push(`l=${on}`);
+  // An explicitly empty selection must survive sharing and reloading.
+  parts.push(`l=${on}`);
+  if (scene.mapMode() === "2d") parts.push("m=2d");
+  if (state.overlaysOn.size) parts.push(`o=${[...state.overlaysOn].sort().join(",")}`);
   if (!state.exaggerate) parts.push("x=0");
+  const pfs = profile?.state();
+  if (pfs) parts.push(`c=${pfs.iso3}${pfs.exclude.length ? `-${pfs.exclude.join("-")}` : ""}`);
   const hash = "#" + parts.join("&");
   if (hash !== location.hash) history.replaceState(null, "", hash);
 }
@@ -1329,11 +1497,12 @@ function readLink(): boolean {
   const raw = location.hash.replace(/^#/, "");
   if (!raw) return false;
   const q = new URLSearchParams(raw);
+  scene.setMapMode(q.get("m") === "2d" ? "2d" : "3d");
 
   const v = q.get("v");
   if (v) {
     const n = v.split(",").map(Number);
-    if (n.length >= 3 && n.every((x) => Number.isFinite(x))) {
+    if (n.length >= 3 && n.every((x) => Number.isFinite(x)) && Math.abs(n[1]) <= 90 && n[2] > 0) {
       scene.setCameraView({
         lon: n[0],
         lat: n[1],
@@ -1347,6 +1516,9 @@ function readLink(): boolean {
     }
   }
   if (q.get("x") === "0") state.exaggerate = false;
+  state.overlaysOn = new Set((q.get("o") ?? "").split(",").filter(Boolean));
+  const c = q.get("c");
+  if (c) pendingProfile = c;
 
   const l = q.get("l");
   if (l !== null) {
@@ -1358,7 +1530,12 @@ function readLink(): boolean {
 
 
 // -------------------------------------------------------------- data loading
-async function refresh() {
+let refreshInFlight: Promise<void> | null = null;
+function refresh(): Promise<void> {
+  if (!refreshInFlight) refreshInFlight = refreshData().finally(() => { refreshInFlight = null; });
+  return refreshInFlight;
+}
+async function refreshData() {
   try {
     /**
      * THE FEED LIST IS RE-READ EVERY CYCLE, NOT ONCE AT STARTUP.
@@ -1374,6 +1551,7 @@ async function refresh() {
      * legend says which.
      */
     const feeds = await listFeeds();
+    workspace?.connection(true);
     state.feeds = new Map(feeds.feeds.map((f: FeedStatus) => [f.source, f]));
     for (const f of feeds.feeds) state.stamps.set(f.source, f.updated_at);
 
@@ -1413,12 +1591,18 @@ async function refresh() {
          */
         if (linkedLayers) {
           if (linkedLayers.has(src)) state.visible.add(src);
-        } else if ((SYMBOLS[src] ?? DEFAULT_SYMBOL).defaultOn) {
+        } else if (activePreset && activePreset !== "default"
+          ? PRESETS[activePreset].groups.includes((SYMBOLS[src] ?? DEFAULT_SYMBOL).group)
+          : (SYMBOLS[src] ?? DEFAULT_SYMBOL).defaultOn) {
           state.visible.add(src);
         }
       }
     }
 
+    workspace?.update(state);
+
+    // Make source controls usable before the larger geometry requests finish.
+    renderLegend();
     const down = feeds.feeds.filter((f) => f.error && f.count === 0).length;
     const stale = feeds.feeds.filter((f) => f.error && f.count > 0).length;
     // Silent: answering, but with nothing, for several polls running. Counted
@@ -1501,8 +1685,8 @@ async function refresh() {
       for (const [src, list] of r) state.routes.set(src, list);
       // setRoutes compares a signature over the route ids and rebuilds only
       // when the set actually changed, so calling it on the loop costs nothing
-      // for a catalogue that has not moved.
-      scene.setRoutes(r);
+      // for a catalogue that has not moved. render() applies the profile
+      // filter on top, so nothing is drawn here that a profile would hide.
     }
     const [pts, trails] = await Promise.all([
       getAllPoints(due),
@@ -1517,11 +1701,14 @@ async function refresh() {
     }
     state.trails = trails;
 
-    if (!state.sources.length) setStatus("no feeds — is the Go server running?", "err");
-    else setStatus(`updated ${new Date().toLocaleTimeString()}`, "ok");
+    if (!state.sources.length) setStatus("Waiting for sources", "warn");
+    else if (down + stale + quiet) setStatus(`${down + stale + quiet} sources need attention`, "warn");
+    else setStatus(`${state.sources.length} sources connected`, "ok");
   } catch (err) {
     console.error(err);
-    setStatus("API unreachable — start the Go server on :8080", "err");
+    setStatus("Data connection unavailable", "err");
+    workspace?.connection(false);
+    workspace?.update(state);
     return;
   }
 
@@ -1539,6 +1726,153 @@ async function refresh() {
 }
 
 
+function customView() {
+  activePreset = null;
+  // Keep future source registrations from changing a deliberate selection.
+  linkedLayers = new Set(state.visible);
+  (document.getElementById("map-preset") as HTMLSelectElement).value = "custom";
+  document.getElementById("map-title")!.textContent = "Your map workspace";
+}
+
+document.getElementById("layer-search")!.addEventListener("input", event => {
+  layerQuery = (event.target as HTMLInputElement).value.trim().toLowerCase();
+  renderLegend();
+});
+for (const [id, active] of [["layer-filter-all", false], ["layer-filter-active", true]] as const) {
+  document.getElementById(id)!.onclick = () => {
+    activeLayersOnly = active;
+    document.getElementById("layer-filter-all")!.setAttribute("aria-pressed", String(!active));
+    document.getElementById("layer-filter-active")!.setAttribute("aria-pressed", String(active));
+    document.getElementById("layer-filter-all")!.classList.toggle("active", !active);
+    document.getElementById("layer-filter-active")!.classList.toggle("active", active);
+    renderLegend();
+  };
+}
+document.getElementById("layers-clear")!.onclick = () => {
+  state.visible.clear();
+  state.overlaysOn.clear();
+  for (const overlay of state.overlays) scene.showOverlay(overlay.id, false);
+  setDetail(null);
+  clearSelection();
+  customView();
+  render();
+};
+
+workspace = createWorkspace({
+  capture: () => ({ camera: scene.cameraView(), layers: [...state.visible], overlays: [...state.overlaysOn], exaggerate: state.exaggerate, mode: scene.mapMode() }),
+  restore(view) {
+    stopSpin();
+    clearSelection();
+    setDetail(null);
+    activePreset = null;
+    linkedLayers = new Set(view.layers);
+    state.visible = new Set(view.layers);
+    state.overlaysOn = new Set(view.overlays);
+    state.exaggerate = view.exaggerate;
+    scene.setOrbitExaggeration(view.exaggerate);
+    scene.setMapMode(view.mode === "2d" ? "2d" : "3d");
+    updateMapModeControls();
+    scene.setCameraView(view.camera);
+    for (const overlay of state.overlays) scene.showOverlay(overlay.id, state.overlaysOn.has(overlay.id));
+    render();
+  },
+  preset(preset) {
+    activePreset = preset;
+    linkedLayers = null;
+    state.visible.clear();
+    setDetail(null);
+    clearSelection();
+    for (const source of state.sources) {
+      const symbol = SYMBOLS[source] ?? DEFAULT_SYMBOL;
+      if (preset === "default" ? symbol.defaultOn : PRESETS[preset].groups.includes(symbol.group)) state.visible.add(source);
+    }
+    layerQuery = "";
+    (document.getElementById("layer-search") as HTMLInputElement).value = "";
+    render();
+  },
+  openSource(source) {
+    state.visible.add(source);
+    state.expanded = source;
+    state.collapsed.delete((SYMBOLS[source] ?? DEFAULT_SYMBOL).group);
+    layerQuery = "";
+    (document.getElementById("layer-search") as HTMLInputElement).value = "";
+    customView();
+    render();
+    [...legendEl.querySelectorAll<HTMLElement>("[data-layer-focus]")].find(el => el.dataset.layerFocus === source)?.scrollIntoView({ block: "nearest" });
+  },
+  gauge: gaugeStrip,
+  page(page) {
+    const showingMap = page === "overview" || page === "explore";
+    scene.viewer.useDefaultRenderLoop = showingMap;
+    if (showingMap) { mapViewport?.schedule(); scene.viewer.resize(); scene.viewer.scene.requestRender(); }
+  },
+  refresh,
+  clearSelection,
+  zoom(direction) {
+    stopSpin();
+    const amount = Math.max(100, scene.cameraView().height * 0.3);
+    if (direction > 0) scene.viewer.camera.zoomIn(amount);
+    else scene.viewer.camera.zoomOut(amount);
+  },
+  resetMap() {
+    stopSpin();
+    clearSelection();
+    scene.resetView();
+  },
+  shareURL() {
+    writeLink();
+    const url = new URL(location.href);
+    url.searchParams.set("page", "explore");
+    return url.href;
+  },
+});
+workspace.update(state);
+renderDesk();
+mapViewport = observeMapViewport(scene);
+
+profile = createProfile({
+  inspect: (html) => workspace!.inspect(html),
+  clearInspector: () => workspace!.clearInspector(),
+  focus: (lat, lon) => scene.flyTo({ lat, lon, south: lat - 18, north: lat + 18, west: lon - 28, east: lon + 28 }),
+  showLayers(sources) {
+    let changed = false;
+    for (const src of sources) {
+      if (state.sources.includes(src) && !state.visible.has(src)) {
+        state.visible.add(src);
+        changed = true;
+      }
+    }
+    if (changed) customView();
+    workspace?.navigate("explore");
+    render();
+  },
+  redraw: render,
+  notify: (message) => workspace!.notify(message),
+});
+
+// The country table backs search and the profile button; without it the
+// globe works exactly as before, only without country profiles.
+void listCountries()
+  .then((list) => {
+    countries = list;
+    for (const c of list) {
+      countryByISO3.set(c.iso3, c);
+      countryByName.set(c.name.toLowerCase(), c);
+    }
+    if (pendingProfile) {
+      const [iso3, ...exclude] = pendingProfile.split("-");
+      pendingProfile = null;
+      profile?.open(iso3, GRAPH_SOURCES);
+      // Exclusions from a shared link are re-applied once the first load has drawn.
+      if (exclude.length) {
+        setTimeout(() => {
+          for (const x of exclude) document.querySelector<HTMLElement>(`[data-exclude="${x}"]`)?.click();
+        }, 1500);
+      }
+    }
+  })
+  .catch(() => {});
+
 (async () => {
   // Rasterise every icon before the first frame. This is not a warm-up
   // optimisation — it is the check. Each icon reports whether it produced any
@@ -1554,6 +1888,7 @@ async function refresh() {
     state.overlays = ov.overlays ?? [];
     for (const o of state.overlays) {
       scene.addOverlay(o.id, o.url, o.max_zoom, o.credit);
+      if (state.overlaysOn.has(o.id)) scene.showOverlay(o.id, true);
     }
   } catch (err) {
     console.warn("[overlays] unavailable", err);

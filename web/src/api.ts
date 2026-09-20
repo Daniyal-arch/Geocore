@@ -239,6 +239,25 @@ export const ROUTE_SOURCES = [
   "river_basins",
   "water_stress",
   "transboundary_basins",
+  // Relationship layers: every route is a two-point arc between countries,
+  // and the same arcs feed the country profile (see profile.ts).
+  "china_projects",
+  "arms_transfers",
+  "alliances",
+  "trade_partners",
+  "migrant_stock",
+];
+
+/**
+ * The layers a country profile draws on. Kept in step with
+ * internal/graph's registry; /graph reports the live list.
+ */
+export const GRAPH_SOURCES = [
+  "china_projects",
+  "arms_transfers",
+  "alliances",
+  "trade_partners",
+  "migrant_stock",
 ];
 
 /** Feeds whose objects move — must match TrailSources in the Go store. */
@@ -271,3 +290,72 @@ export interface SearchResponse {
  */
 export const searchPlaces = (q: string) =>
   get<SearchResponse>(`/search?q=${encodeURIComponent(q)}`);
+
+// ------------------------------------------------------------ country graph
+
+export interface Country {
+  iso3: string;
+  iso2: string;
+  name: string;
+  capital?: string;
+  lat: number;
+  lon: number;
+  region?: string;
+  income?: string;
+}
+
+export interface GraphEdge {
+  source: string;
+  route_id: string;
+  from: string;
+  from_iso3: string;
+  to: string;
+  to_iso3: string;
+  label?: string;
+  value: number;
+  unit?: string;
+  share_pct?: number;
+  share_after_pct?: number;
+  year?: string;
+  removed?: boolean;
+  props?: Record<string, unknown>;
+}
+
+export interface GraphLayer {
+  source: string;
+  label: string;
+  outbound: GraphEdge[];
+  inbound: GraphEdge[];
+  summary?: Record<string, unknown>;
+  band_key?: string;
+  band?: string;
+  band_after?: string;
+  coverage_pct?: number;
+  removed_edges: number;
+  note?: string;
+}
+
+export interface GraphProfile {
+  country: Country;
+  layers: GraphLayer[];
+  excluded?: string[];
+  closed?: string[];
+  edges: number;
+  note: string;
+}
+
+export const listCountries = () =>
+  get<{ countries: Country[] }>("/countries").then((r) => r.countries);
+
+/**
+ * One country's relationships, with the what-if applied server-side.
+ * `exclude` removes partner countries from every layer; `close` removes
+ * single edges as "<source>:<route_id>".
+ */
+export const getGraph = (iso3: string, opt: { exclude?: string[]; close?: string[] } = {}) => {
+  const q = new URLSearchParams();
+  if (opt.exclude?.length) q.set("exclude", opt.exclude.join(","));
+  if (opt.close?.length) q.set("close", opt.close.join(","));
+  const qs = q.toString();
+  return get<GraphProfile>(`/graph/${encodeURIComponent(iso3)}${qs ? `?${qs}` : ""}`);
+};

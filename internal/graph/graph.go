@@ -121,12 +121,13 @@ type spec struct {
 	// when grouped by FROM.
 }
 
-// specs is the registry. Source names match Name() in internal/feed; the
-// prop keys match what each source publishes on its routes.
+// specs is the registry. Source names match Name() in internal/feed. Every
+// relationship route carries `from` and `to` as ISO3 by contract (see the
+// plan and each source's header); the value/share keys are per source.
 var specs = []spec{
 	{
 		Source: "trade_partners", Label: "Trade partners",
-		FromKey: "reporter", ToKey: "partner", Value: "usd", Unit: "USD", Share: "share_pct", Year: "year",
+		FromKey: "from", ToKey: "to", Value: "usd", Unit: "USD", Share: "share_pct", Year: "year",
 		bandKey: "concentration_band", bandOn: "out",
 		band: func(e []Edge) string {
 			top := topShare(e, func(x Edge) bool { return prop(x, "direction") != "import" })
@@ -141,7 +142,7 @@ var specs = []spec{
 	},
 	{
 		Source: "arms_transfers", Label: "Arms transfers",
-		FromKey: "supplier", ToKey: "recipient", Value: "tiv_musd", Unit: "TIV m", Share: "share_of_recipient_imports", Year: "years",
+		FromKey: "from", ToKey: "to", Value: "tiv_musd", Unit: "TIV m", Share: "share_of_recipient_imports", Year: "years",
 		bandKey: "dependence_band", bandOn: "in",
 		band: func(e []Edge) string {
 			shares := sortedShares(e)
@@ -158,7 +159,7 @@ var specs = []spec{
 	},
 	{
 		Source: "china_projects", Label: "Chinese overseas projects",
-		FromKey: "from", ToKey: "recipient", Value: "amount_usd", Unit: "USD", Year: "year",
+		FromKey: "from", ToKey: "to", Value: "amount_usd", Unit: "USD", Year: "year",
 		bandKey: "status", bandOn: "in",
 		band: func(e []Edge) string {
 			n := 0
@@ -180,7 +181,7 @@ var specs = []spec{
 	},
 	{
 		Source: "alliances", Label: "Military alliances",
-		FromKey: "state_a", ToKey: "state_b", Year: "year",
+		FromKey: "from", ToKey: "to", Year: "year",
 		bandKey: "alliance_band", bandOn: "out",
 		band: func(e []Edge) string {
 			n := 0
@@ -200,7 +201,7 @@ var specs = []spec{
 	},
 	{
 		Source: "migrant_stock", Label: "Migrant corridors",
-		FromKey: "origin", ToKey: "destination", Value: "stock", Unit: "people", Share: "share_of_destination_immigrants_pct", Year: "year",
+		FromKey: "from", ToKey: "to", Value: "stock", Unit: "people", Share: "share_of_destination_immigrants_pct", Year: "year",
 		bandKey: "migration_role", bandOn: "in",
 		band: func(e []Edge) string {
 			in, out := 0.0, 0.0
@@ -255,7 +256,7 @@ func Build(st *store.Store, countries *feed.CountryTable, iso3 string, opt Optio
 		closed[cl] = true
 	}
 
-	p := &Profile{Country: c, Note: "First-order what-if: excluded edges are removed and shares re-normalised over the edges published; see coverage_pct."}
+	p := &Profile{Country: c, Layers: []LayerProfile{}, Note: "First-order what-if: excluded edges are removed and shares re-normalised over the edges published; see coverage_pct."}
 	for _, s := range specs {
 		routes := st.Routes(s.Source)
 		if len(routes) == 0 {

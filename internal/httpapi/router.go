@@ -21,6 +21,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -128,6 +129,12 @@ type graphInput struct {
 
 type graphOutput struct {
 	Body graph.Profile
+}
+
+type countriesOutput struct {
+	Body struct {
+		Countries []feed.Country `json:"countries" doc:"Every country the graph can resolve, with capital coordinates"`
+	}
 }
 
 type graphSourcesOutput struct {
@@ -279,6 +286,23 @@ func New(s *store.Store, intervals map[string]time.Duration,
 	}, func(ctx context.Context, _ *struct{}) (*graphSourcesOutput, error) {
 		out := &graphSourcesOutput{}
 		out.Body.Sources = graph.Sources()
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-countries",
+		Method:      http.MethodGet,
+		Path:        "/countries",
+		Summary:     "Country table",
+		Description: "ISO3, name and capital for every country a profile can be " +
+			"built for. Small and static; the client keeps it for search.",
+		Tags: []string{"Graph"},
+	}, func(ctx context.Context, _ *struct{}) (*countriesOutput, error) {
+		out := &countriesOutput{}
+		out.Body.Countries = feed.SharedCountries(nil).All()
+		sort.Slice(out.Body.Countries, func(i, j int) bool {
+			return out.Body.Countries[i].Name < out.Body.Countries[j].Name
+		})
 		return out, nil
 	})
 

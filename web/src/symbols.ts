@@ -372,6 +372,16 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [251, 146, 60],
     label: "Displacement events (IDMC)",
   },
+  migrant_stock: {
+    group: "humanitarian",
+    // Origin → destination corridors from the UN's bilateral stock table.
+    // Stock, not flow: people living abroad, not people moving this year.
+    categoryProp: "migration_role",
+    icon: "users",
+    size: 18,
+    color: [250, 204, 21],
+    label: "Migrant stock corridors (UN DESA)",
+  },
   displacement: {
     group: "humanitarian",
     categoryProp: "country",
@@ -503,6 +513,26 @@ export const SYMBOLS: Record<string, Symbol> = {
     size: 16,
     color: [167, 139, 250],
     label: "Tor exit nodes",
+  },
+  arms_transfers: {
+    group: "conflict",
+    // Supplier → recipient arcs over ten years of deliveries; the recipient's
+    // mark carries whether one supplier could cut it off.
+    categoryProp: "dependence_band",
+    icon: "shield-alert",
+    size: 20,
+    color: [251, 146, 60],
+    label: "Arms transfers (SIPRI)",
+  },
+  alliances: {
+    group: "conflict",
+    // Formal treaty dyads, capital to capital. NATO is many bilateral arcs,
+    // which is the honest picture: a treaty binds pairs.
+    categoryProp: "alliance_band",
+    icon: "shield-alert",
+    size: 18,
+    color: [129, 140, 248],
+    label: "Military alliances",
   },
   ucdp_conflict: {
     group: "conflict",
@@ -724,6 +754,27 @@ export const SYMBOLS: Record<string, Symbol> = {
     size: 22,
     color: [239, 68, 68],
     label: "Sovereign debt stress",
+  },
+  china_projects: {
+    group: "economy",
+    // One arc per project from Beijing to the site. Status is the category
+    // because a cancelled project is the what-if case made real.
+    categoryProp: "status",
+    icon: "factory",
+    size: 18,
+    color: [251, 113, 133],
+    label: "Chinese overseas projects (AidData)",
+  },
+  trade_partners: {
+    group: "economy",
+    // Top-5 partners per reporter, as arcs. The band on the reporter's own
+    // mark is the reason the layer exists: who can hurt this economy by
+    // closing a border.
+    categoryProp: "concentration_band",
+    icon: "route",
+    size: 20,
+    color: [45, 212, 191],
+    label: "Trade dependence (top partners)",
   },
   quarterly_debt: {
     group: "economy",
@@ -1374,6 +1425,25 @@ export function colorFor(
         return [56, 189, 248];
     }
   }
+  if (source === "china_projects") {
+    // A cancelled or suspended project is drawn in the alarm colour: it is
+    // the "what if this closes" case that already happened.
+    switch (String(p.props?.status ?? "").toLowerCase()) {
+      case "cancelled":
+      case "suspended":
+        return [239, 68, 68];
+      case "completion":
+        return [148, 163, 184];
+      case "implementation":
+        return [251, 113, 133];
+      case "pipeline: commitment":
+        return [253, 186, 116];
+    }
+  }
+  if (source === "trade_partners") {
+    // Exports and imports are opposite claims about the same pair.
+    if (String(p.props?.direction ?? "") === "import") return [96, 165, 250];
+  }
   if (source === "ukraine_frontline") {
     // Occupied and liberated are opposite claims about the same ground, so
     // they get opposite colours. Anything uncertain stays grey rather than
@@ -1619,6 +1689,21 @@ export function rangeFor(source: string, p: Point): number {
       if (pct >= 20) return RANGE.CONTINENTAL;
       if (pct >= 10) return RANGE.REGIONAL;
       return RANGE.LOCAL;
+    }
+
+    case "china_projects": {
+      // A billion-dollar project is visible from orbit; a small one is local.
+      const usd = Number(p.props?.amount_usd ?? 0);
+      if (usd >= 1e9) return RANGE.ALWAYS;
+      if (usd >= 1e8) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
+
+    case "trade_partners": {
+      const band = String(p.props?.concentration_band ?? "");
+      if (band === "captive") return RANGE.ALWAYS;
+      if (band === "concentrated") return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
     }
 
     case "quarterly_debt": {
@@ -1962,6 +2047,13 @@ export function rangeFor(source: string, p: Point): number {
       return RANGE.REGIONAL;
     }
 
+    case "migrant_stock": {
+      const role = String(p.props?.migration_role ?? "");
+      if (role === "corridor") return RANGE.ALWAYS;
+      if (role === "destination" || role === "origin") return RANGE.CONTINENTAL;
+      return RANGE.LOCAL;
+    }
+
     case "displacement": {
       // People hosted, log-ish tiers. A million is a crisis you can see from
       // orbit; fifty thousand is a regional fact.
@@ -2033,6 +2125,20 @@ export function rangeFor(source: string, p: Point): number {
       if (h >= 60) return RANGE.CONTINENTAL;
       if (h >= 20) return RANGE.REGIONAL;
       return RANGE.LOCAL;
+    }
+
+    case "arms_transfers": {
+      const band = String(p.props?.dependence_band ?? "");
+      if (band === "single") return RANGE.ALWAYS;
+      if (band === "dual") return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
+
+    case "alliances": {
+      const band = String(p.props?.alliance_band ?? "");
+      if (band === "networked") return RANGE.ALWAYS;
+      if (band === "few") return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
     }
 
     case "ucdp_conflict": {
