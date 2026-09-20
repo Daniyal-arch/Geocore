@@ -699,6 +699,21 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [251, 191, 36],
     label: "Cereal import dependence",
   },
+  food_insecurity: {
+    group: "humanitarian",
+    // A district's own current IPC classification, not a country's yearly
+    // exposure — food_dependence beside this one is the slow structural
+    // number; this is "in Crisis right now". PLOTTED SPARSELY AT FIRST: most
+    // admin units are named livelihood zones, not gazetteer place names, so
+    // the shared geocoder places only a fraction on any single run and fills
+    // in gradually as the server stays up — see foodinsecurity.go.
+    categoryProp: "phase_label",
+    defaultOn: true,
+    icon: "triangle-alert",
+    size: 22,
+    color: [248, 113, 113],
+    label: "Food insecurity (IPC)",
+  },
   sovereign_debt: {
     group: "economy",
     // Banded on debt service as a share of export earnings: low / elevated /
@@ -1572,6 +1587,15 @@ export function rangeFor(source: string, p: Point): number {
       if (pct >= 50) return RANGE.CONTINENTAL;
       if (pct >= 25) return RANGE.REGIONAL;
       return RANGE.LOCAL;
+    }
+
+    case "food_insecurity": {
+      // Emergency or Famine is the headline from anywhere; Crisis is
+      // regional; Stressed is local detail.
+      const phase = Number(p.props?.phase ?? 0);
+      if (phase >= 4) return RANGE.ALWAYS;
+      if (phase === 3) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
     }
 
     case "sovereign_debt": {
