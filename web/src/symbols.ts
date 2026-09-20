@@ -256,6 +256,19 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [167, 139, 250],
     label: "Launch pads",
   },
+  satnogs_stations: {
+    group: "space",
+    // The other half of the satellite layer: where on the ground somebody
+    // can HEAR one. Categorised by status because 3,900 of the 4,300
+    // registered stations are offline — the online three hundred are the
+    // network as it actually exists.
+    categoryProp: "status",
+    dense: true,
+    icon: "radio",
+    size: 14,
+    color: [45, 212, 191],
+    label: "SatNOGS ground stations",
+  },
   tropical_cyclones: {
     group: "hazards",
     defaultOn: true,
@@ -1713,6 +1726,11 @@ export function rangeFor(source: string, p: Point): number {
     case "reentries":
       // Two dozen objects at most, each one a thing coming down. All visible.
       return RANGE.ALWAYS;
+
+    case "satnogs_stations":
+      // A station actually listening is worth seeing from further out than
+      // one that is offline or still being commissioned.
+      return p.props?.status === "Online" ? RANGE.REGIONAL : RANGE.LOCAL;
 
     case "malware_c2": {
       const n = Number(p.props?.servers ?? 0);

@@ -54,6 +54,7 @@ func main() {
 	reg.Add(feed.NewNWSAlerts())  // US severe weather, 5 min   (US only)
 	reg.Add(feed.NewSatellites()) // satellites, 10 s           (TLE cached 6 h, propagated locally)
 	reg.Add(feed.NewEMSC())       // earthquakes, 5 min        (Euro-Med; complements USGS)
+	reg.Add(feed.NewSatNOGS())    // amateur ground stations, 6 h (SatNOGS — who can hear a satellite, not just where one is)
 	reg.Add(feed.NewVolcanoes())  // volcano catalogue, 24 h   (Smithsonian GVP, 1,214)
 
 	// Round 3 — keyless, verified 2026-09-05.
