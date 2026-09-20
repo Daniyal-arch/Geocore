@@ -350,6 +350,28 @@ func (t *CountryTable) collect(ctx context.Context) ([]byte, error) {
 	if len(out) < countriesMinRows {
 		return nil, fmt.Errorf("only %d countries after dropping aggregates — the table changed shape", len(out))
 	}
+	// THE BANK'S TABLE IS NOT THE WORLD. Taiwan is a party to every arms and
+	// trade dataset this project reads and is absent from the Bank's list
+	// entirely; the Palestinian territories are present with a blank
+	// capital. Both are added or repaired here so a real SIPRI row does not
+	// fail like a typo. Coordinates are the capitals.
+	seen := map[string]int{}
+	for i, c := range out {
+		seen[c.ISO3] = i
+	}
+	for _, extra := range []Country{
+		{ISO3: "TWN", ISO2: "TW", Name: "Taiwan", Capital: "Taipei", Lat: 25.033, Lon: 121.565, Region: "East Asia & Pacific", Income: "High income"},
+		{ISO3: "PSE", ISO2: "PS", Name: "Palestinian Territories", Capital: "Ramallah", Lat: 31.899, Lon: 35.204, Region: "Middle East & North Africa", Income: "Lower middle income"},
+		{ISO3: "XKX", ISO2: "XK", Name: "Kosovo", Capital: "Pristina", Lat: 42.663, Lon: 21.165, Region: "Europe & Central Asia", Income: "Upper middle income"},
+	} {
+		if i, ok := seen[extra.ISO3]; ok {
+			if out[i].Lat == 0 && out[i].Lon == 0 {
+				out[i].Capital, out[i].Lat, out[i].Lon = extra.Capital, extra.Lat, extra.Lon
+			}
+			continue
+		}
+		out = append(out, extra)
+	}
 	return json.Marshal(out)
 }
 
