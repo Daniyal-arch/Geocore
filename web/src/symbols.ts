@@ -696,6 +696,29 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [56, 189, 248],
     label: "Maritime zones (EEZ)",
   },
+  state_capacity: {
+    group: "economy",
+    // Banded on reserves in months of imports: critical (< 3, the IMF stress
+    // line) / thin (< 6) / adequate. The band is the legend — who cannot pay
+    // for the next shipment — so it is the category. Half the critical band
+    // is eurozone (the ECB holds their reserves); the tooltip says so.
+    categoryProp: "reserve_band",
+    icon: "chart",
+    size: 22,
+    color: [245, 158, 11],
+    label: "State capacity (reserves)",
+  },
+  water_stress: {
+    group: "hazards",
+    // Only Aqueduct's top two bins are published, so the legend is "High
+    // (40-80%)" vs "Extremely High (>80%)". The outline is the claim; the
+    // mark is a handle at the largest ring's centre.
+    categoryProp: "bws_label",
+    icon: "droplets",
+    size: 18,
+    color: [251, 146, 60],
+    label: "Water stress (basins)",
+  },
   mineral_concentration: {
     group: "economy",
     // One mark per (country, commodity) holding 5% or more of world mine
@@ -1492,6 +1515,23 @@ export function rangeFor(source: string, p: Point): number {
         return RANGE.ALWAYS;
       }
       return RANGE.REGIONAL;
+    }
+
+    case "state_capacity": {
+      // A country under three months of import cover is the headline; one
+      // with half a year is context.
+      const band = String(p.props?.reserve_band ?? "");
+      if (band === "critical") return RANGE.ALWAYS;
+      if (band === "thin") return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
+
+    case "water_stress": {
+      // A basin drawing more than 80% of its renewable supply is the
+      // headline from anywhere; 40-80% is context once a continent fills
+      // the view.
+      if (Number(p.props?.bws_cat) === 4) return RANGE.ALWAYS;
+      return RANGE.CONTINENTAL;
     }
 
     case "mineral_concentration": {
