@@ -769,6 +769,18 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [251, 146, 60],
     label: "Water stress (basins)",
   },
+  water_dependency: {
+    group: "hazards",
+    // Withdrawal as a share of INTERNAL renewable resources, not the
+    // originates-abroad ratio AQUASTAT couldn't be reached for — the
+    // point's own "note" prop says so. A country over 100% is drinking its
+    // savings: fossil aquifers or desalination, not annual recharge.
+    categoryProp: "dependency_band",
+    icon: "droplets",
+    size: 18,
+    color: [56, 189, 248],
+    label: "Water dependency (withdrawal)",
+  },
   transboundary_basins: {
     group: "infrastructure",
     // Categorised by how many states share the basin. The basin is the
@@ -1613,6 +1625,16 @@ export function rangeFor(source: string, p: Point): number {
       // the view.
       if (Number(p.props?.bws_cat) === 4) return RANGE.ALWAYS;
       return RANGE.CONTINENTAL;
+    }
+
+    case "water_dependency": {
+      // Over 100% of internal resources is the headline: nothing renews
+      // that fast, so it is fossil water or desalination underwriting the
+      // gap. "high" is context; "moderate" is the base rate.
+      const band = String(p.props?.dependency_band ?? "");
+      if (band === "critical") return RANGE.ALWAYS;
+      if (band === "high") return RANGE.CONTINENTAL;
+      return RANGE.LOCAL;
     }
 
     case "transboundary_basins": {
