@@ -262,7 +262,7 @@ func Build(st *store.Store, countries *feed.CountryTable, iso3 string, opt Optio
 		if len(routes) == 0 {
 			continue
 		}
-		lp := LayerProfile{Source: s.Source, Label: s.Label, BandKey: s.bandKey}
+		lp := LayerProfile{Source: s.Source, Label: s.Label, BandKey: s.bandKey, Outbound: []Edge{}, Inbound: []Edge{}}
 		for _, r := range routes {
 			e, ok := s.edge(r, countries)
 			if !ok {
