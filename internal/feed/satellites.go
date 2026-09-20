@@ -421,12 +421,59 @@ func (s *Satellites) Fetch(ctx context.Context) ([]Point, error) {
 	now := time.Now().UTC()
 	points := make([]Point, 0, len(s.elements))
 
+	// WHO OWNS IT. A TLE says where an object is and nothing about whose it
+	// is; GCAT says whose it is and nothing about where. Joined on the NORAD
+	// number, twelve thousand anonymous dots become a map of which states
+	// hold the sky. The index loads in the background and never blocks —
+	// see SharedGCAT in gcat.go; until it is loaded the dots simply draw
+	// without an owner, which is the right failure.
+	gcat := SharedGCAT(nil)
+
 	for _, e := range s.elements {
 		lat, lon, altKm, ok := propagate(e, now)
 		if !ok {
 			continue
 		}
 		altM := altKm * 1000
+		props := map[string]any{
+			// The constellation is what makes ten thousand dots answerable:
+			// "where is GPS", "how dense is Starlink", "what is
+			// geostationary above me". It also feeds the colour-by control.
+			"constellation": e.Constellation,
+			"norad_id":      e.NoradID,
+			"object_id":     e.ID,
+			"altitude_km":   math.Round(altKm),
+			"period_min":    math.Round(1440 / e.MeanMotion),
+		}
+		if g := gcat.Lookup(e.NoradID); g != nil {
+			// The STATE is the geopolitical fact and the operator is the
+			// detail: Starlink's owner code is SPXS ("SpaceX/Seattle"), so a
+			// reader wanting "American" asks the state, never the owner code.
+			// Soviet-era objects carry SU, not RU; GCAT keeps the distinction
+			// and so do we. NORAD 25544 resolves to "Zarya" with status GRP
+			// (attached to a parent) — the ISS is a compound object in GCAT.
+			if g.StateName != "" {
+				props["state"] = g.StateName
+			}
+			if g.State != "" {
+				props["state_code"] = g.State
+			}
+			if g.OwnerName != "" {
+				props["owner"] = g.OwnerName
+			}
+			if g.Class != "" {
+				props["object_class"] = g.Class
+			}
+			if g.Status != "" {
+				props["gcat_status"] = g.Status
+			}
+			if g.LaunchDate != "" {
+				props["launched"] = g.LaunchDate
+			}
+			if g.Bus != "" {
+				props["bus"] = g.Bus
+			}
+		}
 		points = append(points, Point{
 			ID:    fmt.Sprintf("sat-%d", e.NoradID),
 			Lat:   lat,
@@ -434,16 +481,7 @@ func (s *Satellites) Fetch(ctx context.Context) ([]Point, error) {
 			Label: e.Name,
 			Alt:   &altM,
 			Time:  now,
-			Props: map[string]any{
-				// The constellation is what makes ten thousand dots answerable:
-				// "where is GPS", "how dense is Starlink", "what is
-				// geostationary above me". It also feeds the colour-by control.
-				"constellation": e.Constellation,
-				"norad_id":      e.NoradID,
-				"object_id":     e.ID,
-				"altitude_km":   math.Round(altKm),
-				"period_min":    math.Round(1440 / e.MeanMotion),
-			},
+			Props: props,
 		})
 	}
 	return points, nil
