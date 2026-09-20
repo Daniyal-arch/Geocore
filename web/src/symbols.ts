@@ -264,7 +264,7 @@ export const SYMBOLS: Record<string, Symbol> = {
     // network as it actually exists.
     categoryProp: "status",
     dense: true,
-    icon: "radio",
+    icon: "satellite-dish",
     size: 14,
     color: [45, 212, 191],
     label: "SatNOGS ground stations",
@@ -359,6 +359,18 @@ export const SYMBOLS: Record<string, Symbol> = {
     size: 30,
     color: [163, 230, 53],
     label: "Disease outbreaks",
+  },
+  displacement_events: {
+    group: "humanitarian",
+    // Events, not stocks: each mark is a reported movement in the last 180
+    // days, at the place it happened. The UNHCR layer beside this one is
+    // the annual count of people a country hosts; this is what moved them.
+    categoryProp: "displacement_type",
+    defaultOn: true,
+    icon: "users",
+    size: 24,
+    color: [251, 146, 60],
+    label: "Displacement events (IDMC)",
   },
   displacement: {
     group: "humanitarian",
@@ -699,6 +711,17 @@ export const SYMBOLS: Record<string, Symbol> = {
     size: 22,
     color: [251, 146, 60],
     label: "External debt, quarterly (QEDS)",
+  },
+  student_mobility: {
+    group: "economy",
+    // Banded on inbound headcount: hub (100k+) / regional (20k+) / minor. A
+    // country hosting many foreign students is projecting influence, so the
+    // band is who is a destination, not merely who reports.
+    categoryProp: "mobility_band",
+    icon: "users",
+    size: 22,
+    color: [96, 165, 250],
+    label: "Student mobility (UNESCO)",
   },
   governance: {
     group: "conflict",
@@ -1547,6 +1570,15 @@ export function rangeFor(source: string, p: Point): number {
       return RANGE.LOCAL;
     }
 
+    case "student_mobility": {
+      // A hub of foreign students is the headline from anywhere; a regional
+      // draw is context once a continent fills the view.
+      const band = String(p.props?.mobility_band ?? "");
+      if (band === "hub") return RANGE.ALWAYS;
+      if (band === "regional") return RANGE.CONTINENTAL;
+      return RANGE.LOCAL;
+    }
+
     case "governance": {
       // A fragile state is the headline; a stable one is context.
       const band = String(p.props?.stability_band ?? "");
@@ -1837,6 +1869,15 @@ export function rangeFor(source: string, p: Point): number {
     case "disease_outbreaks":
       // WHO only publishes what matters; a handful of marks worldwide.
       return RANGE.ALWAYS;
+
+    case "displacement_events": {
+      // Ten thousand people moved is a crisis visible from orbit; four
+      // figures is a regional fact; below that it is local detail.
+      const n = Number(p.props?.figure ?? 0);
+      if (n >= 10000) return RANGE.ALWAYS;
+      if (n >= 1000) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
 
     case "displacement": {
       // People hosted, log-ish tiers. A million is a crisis you can see from
