@@ -841,6 +841,19 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [56, 189, 248],
     label: "Major rivers",
   },
+  border_crossings: {
+    group: "infrastructure",
+    // The land gates between states — where trade and people actually
+    // cross, and what closes when relations break. Categorised by access:
+    // a 24-hour post is different infrastructure from one that is
+    // restricted or shut.
+    categoryProp: "access_band",
+    dense: true,
+    icon: "route",
+    size: 12,
+    color: [163, 230, 53],
+    label: "Border crossings (OSM)",
+  },
   electricity_mix: {
     group: "infrastructure",
     // Categorised by the fuel that generates the most: coal, gas, hydro,
@@ -1700,6 +1713,13 @@ export function rangeFor(source: string, p: Point): number {
       if (n >= 3) return RANGE.CONTINENTAL;
       if (n >= 2) return RANGE.REGIONAL;
       return RANGE.LOCAL;
+    }
+
+    case "border_crossings": {
+      // A restricted or 24-hour post is worth noting from a distance; an
+      // ordinary crossing is local detail.
+      const band = String(p.props?.access_band ?? "");
+      return band === "open" ? RANGE.LOCAL : RANGE.REGIONAL;
     }
 
     case "electricity_mix": {

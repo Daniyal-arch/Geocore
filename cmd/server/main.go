@@ -162,6 +162,7 @@ func main() {
 	reg.Add(feed.NewWaterDependency())      // freshwater withdrawal vs internal resources, 24 h (World Bank WDI — AQUASTAT's ratio was unreachable, documented on every point)
 	reg.Add(feed.NewRIPEAtlas())            // internet measurement probes, 5.5 h (RIPE Atlas — where independent visibility exists at all)
 	reg.Add(feed.NewFoodInsecurity())       // acute food insecurity by area, 6 h (FEWS NET/IPC — warms slowly; see foodinsecurity.go)
+	reg.Add(feed.NewBorderCrossings())      // land border checkpoints, 7 d (OpenStreetMap — 8,164 crossings worldwide)
 	reg.Add(feed.NewTransboundaryBasins())  // transboundary river basins, 7 d (TFDD — riparians and treaties per basin)
 
 	// Round 8 — keyless, verified live 2026-09-16.
