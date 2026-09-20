@@ -30,6 +30,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"geocore/internal/feed"
+	"geocore/internal/graph"
 	"geocore/internal/store"
 )
 
@@ -116,6 +117,22 @@ type searchOutput struct {
 	Body struct {
 		Query   string       `json:"query"`
 		Results []feed.Place `json:"results" doc:"Candidates, best first"`
+	}
+}
+
+type graphInput struct {
+	ISO3    string `path:"iso3" doc:"ISO 3166-1 alpha-3, alpha-2, or a country name" example:"KEN"`
+	Exclude string `query:"exclude" doc:"Comma-separated countries to remove from every layer (what-if)" example:"CHN"`
+	Close   string `query:"close" doc:"Comma-separated <source>:<route_id> edges to remove" example:"china_projects:aiddata-12345"`
+}
+
+type graphOutput struct {
+	Body graph.Profile
+}
+
+type graphSourcesOutput struct {
+	Body struct {
+		Sources []string `json:"sources" doc:"Relationship layers a profile draws on"`
 	}
 }
 
@@ -244,6 +261,44 @@ func New(s *store.Store, intervals map[string]time.Duration,
 		}
 		out.Body.Results = found
 		return out, nil
+	})
+
+	// -- country graph -------------------------------------------------------
+	//
+	// The relationship layers publish arcs so the map can draw them; this
+	// reads the same arcs back per country and recomputes each layer's
+	// dependency band with a partner removed. See internal/graph for what
+	// the what-if does and does not claim.
+	huma.Register(api, huma.Operation{
+		OperationID: "graph-sources",
+		Method:      http.MethodGet,
+		Path:        "/graph",
+		Summary:     "Relationship layers",
+		Description: "The sources a country profile is built from.",
+		Tags:        []string{"Graph"},
+	}, func(ctx context.Context, _ *struct{}) (*graphSourcesOutput, error) {
+		out := &graphSourcesOutput{}
+		out.Body.Sources = graph.Sources()
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "graph-country",
+		Method:      http.MethodGet,
+		Path:        "/graph/{iso3}",
+		Summary:     "One country's relationships",
+		Description: "Every arc touching the country across the relationship " +
+			"layers, grouped by layer, with the country's dependency band " +
+			"before and after any exclusions. `exclude` removes a partner " +
+			"country from every layer; `close` removes single edges.",
+		Tags: []string{"Graph"},
+	}, func(ctx context.Context, in *graphInput) (*graphOutput, error) {
+		opt := graph.Options{Exclude: splitList(in.Exclude), Close: splitList(in.Close)}
+		p, err := graph.Build(s, feed.SharedCountries(nil), in.ISO3, opt)
+		if err != nil {
+			return nil, huma.Error404NotFound(err.Error())
+		}
+		return &graphOutput{Body: *p}, nil
 	})
 
 	// -- overlays ------------------------------------------------------------
@@ -438,4 +493,15 @@ func nonZeroTime(t time.Time) string {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339)
+}
+
+// splitList turns a comma-separated query value into trimmed, non-empty parts.
+func splitList(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

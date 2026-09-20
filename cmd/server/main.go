@@ -163,7 +163,12 @@ func main() {
 	reg.Add(feed.NewRIPEAtlas())            // internet measurement probes, 5.5 h (RIPE Atlas — where independent visibility exists at all)
 	reg.Add(feed.NewFoodInsecurity())       // acute food insecurity by area, 6 h (FEWS NET/IPC — warms slowly; see foodinsecurity.go)
 	reg.Add(feed.NewBorderCrossings())      // land border checkpoints, 7 d (OpenStreetMap — 8,164 crossings worldwide)
-	reg.Add(feed.NewTransboundaryBasins())  // transboundary river basins, 7 d (TFDD — riparians and treaties per basin)
+
+	// The country table every relationship layer and /graph resolve through.
+	// Kicked off here so the first profile request finds it loaded rather
+	// than waiting a poll cycle.
+	feed.SharedCountries(log)
+	reg.Add(feed.NewTransboundaryBasins()) // transboundary river basins, 7 d (TFDD — riparians and treaties per basin)
 
 	// Round 8 — keyless, verified live 2026-09-16.
 	reg.Add(feed.NewTsunami())      // tsunami messages, 2 min  (NTWC + PTWC Atom, both basins)
