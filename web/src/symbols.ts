@@ -686,6 +686,20 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [239, 68, 68],
     label: "Sovereign debt stress",
   },
+  quarterly_debt: {
+    group: "economy",
+    // Banded on the short-term share of external debt where the reporter
+    // publishes it (acute / elevated / moderate), falling back to the
+    // quarter-on-quarter change in the total (rising / falling / flat) when
+    // the maturity split is withheld. SDDS reporting is opt-in, so absence
+    // is not debt-free: the annual IDS layer beside this one covers the
+    // borrowers who do not report here.
+    categoryProp: "debt_band",
+    icon: "chart",
+    size: 22,
+    color: [251, 146, 60],
+    label: "External debt, quarterly (QEDS)",
+  },
   governance: {
     group: "conflict",
     // Banded on political stability: fragile / unstable / moderate / stable.
@@ -1520,6 +1534,16 @@ export function rangeFor(source: string, p: Point): number {
       if (pct >= 35) return RANGE.ALWAYS;
       if (pct >= 20) return RANGE.CONTINENTAL;
       if (pct >= 10) return RANGE.REGIONAL;
+      return RANGE.LOCAL;
+    }
+
+    case "quarterly_debt": {
+      // Acute short-term exposure or a fast-rising stock is the headline;
+      // a moderate or flat print is the base rate you zoom in for.
+      const band = String(p.props?.debt_band ?? "");
+      if (band === "acute" || band === "rising") return RANGE.ALWAYS;
+      if (band === "elevated") return RANGE.CONTINENTAL;
+      if (band === "moderate" || band === "falling") return RANGE.REGIONAL;
       return RANGE.LOCAL;
     }
 

@@ -148,6 +148,7 @@ func main() {
 	// Country-level, annual, off by default. Each is a distinct question.
 	reg.Add(feed.NewFoodDependence())       // cereal import dependence, 24 h (FAOSTAT bulk — the API is dead)
 	reg.Add(feed.NewSovereignDebt())        // external debt and service burden, 24 h (World Bank IDS — creditor shares)
+	reg.Add(feed.NewQuarterlyDebt())        // quarterly external debt + short-term share, 24 h (World Bank QEDS/SDDS — opt-in reporters)
 	reg.Add(feed.NewGovernance())           // political stability + 5 governance indicators, 24 h (World Bank WGI)
 	reg.Add(feed.NewEEZ())                  // maritime zones and boundaries, 7 d (Marine Regions v12 — joint regimes and overlapping claims)
 	reg.Add(feed.NewMineralConcentration()) // critical-mineral production shares, 7 d (World Mining Data — who holds the cobalt)
