@@ -419,9 +419,14 @@ func renormalise(edges []Edge) {
 	}
 }
 
+// coverage sums the published shares of ONE direction: a trade layer holds
+// exports and imports side by side, and adding both would report 200%.
 func coverage(edges []Edge) float64 {
 	sum := 0.0
 	for _, e := range edges {
+		if d := prop(e, "direction"); d != "" && d != "export" {
+			continue
+		}
 		sum += e.Share
 	}
 	if sum == 0 {
