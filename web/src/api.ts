@@ -242,6 +242,7 @@ export const ROUTE_SOURCES = [
   // Relationship layers: every route is a two-point arc between countries,
   // and the same arcs feed the country profile (see profile.ts).
   "china_projects",
+  "donor_projects",
   "arms_transfers",
   "alliances",
   "trade_partners",

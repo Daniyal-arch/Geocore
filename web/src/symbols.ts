@@ -807,6 +807,19 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [239, 68, 68],
     label: "Sovereign debt stress",
   },
+  donor_projects: {
+    group: "economy",
+    // OECD CRS: the other 30+ major donors — USA, UK, Germany, France,
+    // Japan and the rest — same sector legend as china_projects so the two
+    // layers read as one comparable picture, not two unrelated ones.
+    // China and Russia are absent from CRS by construction (neither
+    // reports to it); China's own equivalent is china_projects beside this.
+    categoryProp: "sector_group",
+    icon: "factory",
+    size: 18,
+    color: [56, 189, 248],
+    label: "Foreign development finance (OECD CRS)",
+  },
   china_projects: {
     group: "economy",
     // One arc per project from Beijing to the site. Categorised by SECTOR,
@@ -1482,6 +1495,26 @@ export function colorFor(
         return [56, 189, 248];
     }
   }
+  if (source === "donor_projects") {
+    switch (String(p.props?.sector_group ?? "")) {
+      case "Transport":
+        return [56, 189, 248];
+      case "Energy":
+        return [251, 146, 60];
+      case "Water & Sanitation":
+        return [45, 212, 191];
+      case "Mining & Industry":
+        return [168, 162, 158];
+      case "Communications":
+        return [167, 139, 250];
+      case "Social & Public Services":
+        return [244, 114, 182];
+      case "Finance & Budget":
+        return [148, 163, 184];
+      default:
+        return [56, 189, 248];
+    }
+  }
   if (source === "china_projects") {
     // A cancelled or suspended project is drawn in the alarm colour first,
     // regardless of sector: it is the "what if this closes" case already
@@ -1756,6 +1789,13 @@ export function rangeFor(source: string, p: Point): number {
       if (pct >= 20) return RANGE.CONTINENTAL;
       if (pct >= 10) return RANGE.REGIONAL;
       return RANGE.LOCAL;
+    }
+
+    case "donor_projects": {
+      const usd = Number(p.props?.amount_usd ?? 0);
+      if (usd >= 1e9) return RANGE.ALWAYS;
+      if (usd >= 1e8) return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
     }
 
     case "china_projects": {
