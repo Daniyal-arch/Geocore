@@ -304,20 +304,62 @@ func (c *ChinaProjects) FetchRoutes(ctx context.Context) ([]Route, error) {
 // its arc. Called once per side so the two never alias the same map — Props
 // is `map[string]any` and a shared instance mutated for one would silently
 // mutate the other.
+// sectorGroup buckets AidData's 22 raw CRS-style sector names (measured
+// live: TRANSPORT AND STORAGE, ENERGY, INDUSTRY/MINING/CONSTRUCTION,
+// COMMUNICATIONS, BANKING AND FINANCIAL SERVICES, HEALTH, EDUCATION,
+// WATER SUPPLY AND SANITATION, and a dozen smaller ones) into eight groups
+// a legend can hold and a colour can distinguish. This, not `status`, is
+// what the map now categorises and colours by — see the comment on
+// chinaProjectProps for why.
+func sectorGroup(sector string) string {
+	s := strings.ToUpper(sector)
+	switch {
+	case strings.Contains(s, "TRANSPORT"):
+		return "Transport"
+	case strings.Contains(s, "ENERGY"):
+		return "Energy"
+	case strings.Contains(s, "WATER"):
+		return "Water & Sanitation"
+	case strings.Contains(s, "MINING") || strings.Contains(s, "CONSTRUCTION") || strings.Contains(s, "INDUSTRY"):
+		return "Mining & Industry"
+	case strings.Contains(s, "COMMUNICATIONS"):
+		return "Communications"
+	case strings.Contains(s, "HEALTH") || strings.Contains(s, "EDUCATION") || strings.Contains(s, "SOCIAL") ||
+		strings.Contains(s, "GOVERNMENT") || strings.Contains(s, "EMERGENCY") || strings.Contains(s, "FOOD") ||
+		strings.Contains(s, "RECONSTRUCTION") || strings.Contains(s, "DISASTER") || strings.Contains(s, "ENVIRONMENTAL"):
+		return "Social & Public Services"
+	case strings.Contains(s, "BANKING") || strings.Contains(s, "FINANCIAL") || strings.Contains(s, "DEBT") ||
+		strings.Contains(s, "BUDGET") || strings.Contains(s, "TRADE POLICIES"):
+		return "Finance & Budget"
+	default:
+		// AGRICULTURE, BUSINESS AND OTHER SERVICES, UNALLOCATED/UNSPECIFIED,
+		// OTHER MULTISECTOR, and anything the codebook adds later.
+		return "Other"
+	}
+}
+
 func chinaProjectProps(r chinaProject, toISO3, precision string, route bool) map[string]any {
 	p := map[string]any{
-		"recipient":  r.Recipient,
-		"to":         toISO3,
-		"from":       "CHN",
-		"title":      r.Title,
-		"sector":     r.Sector,
-		"amount_usd": int64(math.Round(r.AmountUSD)),
-		"year":       r.Year,
-		"status":     r.Status,
-		"flow_type":  r.FlowType,
-		"funder":     r.Funder,
-		"precision":  precision,
-		"source":     "AidData GCDF 3.0, CC BY 4.0",
+		"recipient": r.Recipient,
+		"to":        toISO3,
+		"from":      "CHN",
+		"title":     r.Title,
+		"sector":    r.Sector,
+		// sector_group is what the map actually colours and groups by — see
+		// sectorGroup's doc comment. "status" alone (Completion/Implementation/
+		// Pipeline) made every mark on the globe look identical regardless of
+		// whether it financed a railway, a dam or a budget top-up, which read
+		// as "these are all just loans" even though the underlying record
+		// names the actual project (KANUPP, the Sukkur-Multan Highway,
+		// CPEC...). sector_group is the fix; sector keeps the raw AidData text.
+		"sector_group": sectorGroup(r.Sector),
+		"amount_usd":   int64(math.Round(r.AmountUSD)),
+		"year":         r.Year,
+		"status":       r.Status,
+		"flow_type":    r.FlowType,
+		"funder":       r.Funder,
+		"precision":    precision,
+		"source":       "AidData GCDF 3.0, CC BY 4.0",
 	}
 	if route {
 		p["direction"] = "out"

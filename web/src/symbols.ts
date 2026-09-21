@@ -809,9 +809,14 @@ export const SYMBOLS: Record<string, Symbol> = {
   },
   china_projects: {
     group: "economy",
-    // One arc per project from Beijing to the site. Status is the category
-    // because a cancelled project is the what-if case made real.
-    categoryProp: "status",
+    // One arc per project from Beijing to the site. Categorised by SECTOR,
+    // not status — every mark used to read as "a loan", which is true and
+    // says nothing; grouping by what was actually built (a railway, a dam,
+    // a power plant) is what makes a highway and a nuclear plant look like
+    // different things on the globe. Status still drives colour: cancelled
+    // or suspended draws in the alarm colour regardless of sector, because
+    // that is the "what if this closes" case already realised.
+    categoryProp: "sector_group",
     icon: "factory",
     size: 18,
     color: [251, 113, 133],
@@ -1478,18 +1483,28 @@ export function colorFor(
     }
   }
   if (source === "china_projects") {
-    // A cancelled or suspended project is drawn in the alarm colour: it is
-    // the "what if this closes" case that already happened.
-    switch (String(p.props?.status ?? "").toLowerCase()) {
-      case "cancelled":
-      case "suspended":
-        return [239, 68, 68];
-      case "completion":
+    // A cancelled or suspended project is drawn in the alarm colour first,
+    // regardless of sector: it is the "what if this closes" case already
+    // realised. Everything live is coloured by what it actually built.
+    const status = String(p.props?.status ?? "").toLowerCase();
+    if (status === "cancelled" || status === "suspended") return [239, 68, 68];
+    switch (String(p.props?.sector_group ?? "")) {
+      case "Transport":
+        return [56, 189, 248];
+      case "Energy":
+        return [251, 146, 60];
+      case "Water & Sanitation":
+        return [45, 212, 191];
+      case "Mining & Industry":
+        return [168, 162, 158];
+      case "Communications":
+        return [167, 139, 250];
+      case "Social & Public Services":
+        return [244, 114, 182];
+      case "Finance & Budget":
         return [148, 163, 184];
-      case "implementation":
+      default:
         return [251, 113, 133];
-      case "pipeline: commitment":
-        return [253, 186, 116];
     }
   }
   if (source === "trade_partners") {
