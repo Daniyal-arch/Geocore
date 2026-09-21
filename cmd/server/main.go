@@ -166,6 +166,7 @@ func main() {
 	reg.Add(feed.NewChinaProjects())        // Chinese overseas development finance, 7 d (AidData GCDF 3.0 — Beijing-to-project arcs, 52% at site)
 	reg.Add(feed.NewArmsTransfers())        // supplier→recipient arcs, 7 d (SIPRI Trade Register, last 10 delivery years — TIV, not dollars)
 	reg.Add(feed.NewMigrantStock())         // origin→destination corridors, 30 d (UN DESA migrant stock 2024 — stock, not flow)
+	reg.Add(feed.NewDiplomacy())            // diplomatic missions, 90 d (Lowy Global Diplomacy Index — capital-capital, one arc per post)
 	reg.Add(feed.NewTradePartners())        // top-5 trade partners per reporter, 7 d (IMF IMTS, ex-DOTS — export concentration)
 	reg.Add(feed.NewAlliances())            // formal military alliances, 30 d (ATOP 5.1 dyads, 2018 — defense pacts drawn, all pacts counted)
 
