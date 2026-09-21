@@ -168,6 +168,7 @@ func main() {
 	reg.Add(feed.NewMigrantStock())         // origin→destination corridors, 30 d (UN DESA migrant stock 2024 — stock, not flow)
 	reg.Add(feed.NewDiplomacy())            // diplomatic missions, 90 d (Lowy Global Diplomacy Index — capital-capital, one arc per post)
 	reg.Add(feed.NewTradePartners())        // top-5 trade partners per reporter, 7 d (IMF IMTS, ex-DOTS — export concentration)
+	reg.Add(feed.NewConflictDyads())        // state-vs-state armed conflict dyads, 24 h (UCDP Dyadic v26.1 — latest year per dyad)
 	reg.Add(feed.NewAlliances())            // formal military alliances, 30 d (ATOP 5.1 dyads, 2018 — defense pacts drawn, all pacts counted)
 
 	// The country table every relationship layer and /graph resolve through.
