@@ -1834,6 +1834,7 @@ profile = createProfile({
   inspect: (html) => workspace!.inspect(html),
   clearInspector: () => workspace!.clearInspector(),
   focus: (lat, lon) => scene.flyTo({ lat, lon, south: lat - 18, north: lat + 18, west: lon - 28, east: lon + 28 }),
+  showBoundary: (rings) => scene.setCountryBoundary(rings),
   showLayers(sources) {
     let changed = false;
     for (const src of sources) {

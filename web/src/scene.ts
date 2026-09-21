@@ -186,6 +186,8 @@ export interface Scene {
   onSelect(cb: (hit: Picked | null, x: number, y: number) => void): void;
   /** Build line geometry. Called once per source; cheap to call again. */
   setRoutes(routes: Map<string, Route[]>): void;
+  /** Highlight (or, with null, clear) one country's outline. */
+  setCountryBoundary(rings: number[][][] | null): void;
   setSpinning(on: boolean): void;
   /** How many markers the current camera distance actually lets through. */
   /**
@@ -1374,6 +1376,57 @@ export function createScene(container: HTMLElement): Scene {
     return shown;
   }
 
+  /* --------------------------------------------------- country boundary */
+
+  /**
+   * The one outline a profile highlights, independent of the route layers:
+   * a country boundary is not a relationship arc and has no source of its
+   * own, so it gets its own primitive rather than living in routePrimitives
+   * (which setRoutes tears down and rebuilds on every catalogue change —
+   * this must survive that untouched).
+   */
+  let boundaryPrimitive: Primitive | null = null;
+
+  function setCountryBoundary(rings: number[][][] | null) {
+    if (boundaryPrimitive) {
+      scene.primitives.remove(boundaryPrimitive);
+      boundaryPrimitive = null;
+    }
+    if (!rings || !rings.length) {
+      scene.requestRender();
+      return;
+    }
+    const color = Color.fromCssColorString("#facc15");
+    const core: GeometryInstance[] = [];
+    for (const ring of rings) {
+      if (ring.length < 2) continue;
+      const flat: number[] = [];
+      for (const [lon, lat] of ring) flat.push(lon, lat);
+      core.push(
+        new GeometryInstance({
+          geometry: new PolylineGeometry({
+            // Just under ROUTE_HEIGHT, so a boundary and a relationship arc
+            // over the same coastline do not z-fight.
+            positions: Cartesian3.fromDegreesArrayHeights(withHeight(flat, ROUTE_HEIGHT - 100)),
+            width: 2.5,
+            arcType: ArcType.GEODESIC,
+            vertexFormat: PolylineColorAppearance.VERTEX_FORMAT,
+          }),
+          attributes: { color: ColorGeometryInstanceAttribute.fromColor(color) },
+        }),
+      );
+    }
+    if (!core.length) return;
+    boundaryPrimitive = scene.primitives.add(
+      new Primitive({
+        geometryInstances: core,
+        appearance: new PolylineColorAppearance({ translucent: false }),
+        asynchronous: true,
+      }),
+    );
+    scene.requestRender();
+  }
+
   /* ----------------------------------------------------------------- routes */
 
   const routePrimitives = new Map<string, Primitive[]>();
@@ -2102,6 +2155,7 @@ export function createScene(container: HTMLElement): Scene {
     addOverlay,
     showOverlay,
     setRoutes,
+    setCountryBoundary,
     setSpinning(on: boolean) {
       spinning = on;
     },

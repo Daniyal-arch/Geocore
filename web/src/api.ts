@@ -352,6 +352,10 @@ export interface GraphProfile {
 export const listCountries = () =>
   get<{ countries: Country[] }>("/countries").then((r) => r.countries);
 
+/** Simplified outline for one country, for highlighting a profile's subject. */
+export const getCountryBoundary = (iso3: string) =>
+  get<{ iso3: string; rings: Coord[][] }>(`/countries/${encodeURIComponent(iso3)}/boundary`);
+
 /**
  * One country's relationships, with the what-if applied server-side.
  * `exclude` removes partner countries from every layer; `close` removes

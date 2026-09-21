@@ -1,4 +1,4 @@
-import { getGraph, type Country, type GraphEdge, type GraphLayer, type GraphProfile } from "./api";
+import { getGraph, getCountryBoundary, type Country, type GraphEdge, type GraphLayer, type GraphProfile } from "./api";
 import { SYMBOLS } from "./symbols";
 import { icon, escapeHTML as esc } from "./ui";
 
@@ -28,6 +28,8 @@ export interface ProfileDeps {
   focus(lat: number, lon: number, height: number): void;
   /** Ensure these layers are turned on and drawn. */
   showLayers(sources: string[]): void;
+  /** Draw (or, with null, clear) the highlighted outline of one country. */
+  showBoundary(rings: [number, number][][] | null): void;
   /** Re-run the map filter after profile state changed. */
   redraw(): void;
   notify(message: string): void;
@@ -244,6 +246,12 @@ export function createProfile(deps: ProfileDeps) {
     current = null;
     render();
     deps.showLayers(relationshipSources);
+    // The outline is its own fetch, independent of the graph: a slow or
+    // failed graph load must never keep the country from being highlighted,
+    // and vice versa.
+    void getCountryBoundary(code)
+      .then((b) => deps.showBoundary(b.rings))
+      .catch(() => deps.showBoundary(null));
     void load().then(() => {
       if (current && current.country.lat) deps.focus(current.country.lat, current.country.lon, 9_000_000);
     });
@@ -255,6 +263,7 @@ export function createProfile(deps: ProfileDeps) {
     current = null;
     loading++;
     deps.clearInspector();
+    deps.showBoundary(null);
     deps.redraw();
   }
 

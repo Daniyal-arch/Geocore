@@ -131,6 +131,17 @@ type graphOutput struct {
 	Body graph.Profile
 }
 
+type boundaryInput struct {
+	ISO3 string `path:"iso3" doc:"ISO 3166-1 alpha-3" example:"KEN"`
+}
+
+type boundaryOutput struct {
+	Body struct {
+		ISO3  string         `json:"iso3"`
+		Rings [][]feed.Coord `json:"rings" doc:"Closed rings, [lon,lat] pairs — outline only, not a fill"`
+	}
+}
+
 type countriesOutput struct {
 	Body struct {
 		Countries []feed.Country `json:"countries" doc:"Every country the graph can resolve, with capital coordinates"`
@@ -303,6 +314,26 @@ func New(s *store.Store, intervals map[string]time.Duration,
 		sort.Slice(out.Body.Countries, func(i, j int) bool {
 			return out.Body.Countries[i].Name < out.Body.Countries[j].Name
 		})
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "country-boundary",
+		Method:      http.MethodGet,
+		Path:        "/countries/{iso3}/boundary",
+		Summary:     "Country outline",
+		Description: "Simplified boundary rings for one country (Natural " +
+			"Earth 1:110m) — for highlighting the country a profile is open " +
+			"on, not for area analysis.",
+		Tags: []string{"Graph"},
+	}, func(ctx context.Context, in *boundaryInput) (*boundaryOutput, error) {
+		cb, ok := feed.SharedBoundaries(nil).ByISO3(strings.ToUpper(in.ISO3))
+		if !ok {
+			return nil, huma.Error404NotFound("no boundary for " + in.ISO3)
+		}
+		out := &boundaryOutput{}
+		out.Body.ISO3 = cb.ISO3
+		out.Body.Rings = cb.Rings
 		return out, nil
 	})
 

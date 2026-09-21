@@ -178,6 +178,7 @@ func main() {
 	// Kicked off here so the first profile request finds it loaded rather
 	// than waiting a poll cycle.
 	feed.SharedCountries(log)
+	feed.SharedBoundaries(log)
 	reg.Add(feed.NewTransboundaryBasins()) // transboundary river basins, 7 d (TFDD — riparians and treaties per basin)
 
 	// Round 8 — keyless, verified live 2026-09-16.
