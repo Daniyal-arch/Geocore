@@ -144,6 +144,18 @@ function dueSources(): string[] {
  * not catch that across a function boundary; the blank globe does.
  */
 let linkedLayers: Set<string> | null = null;
+/** Resolves once the first /feeds load has populated state.sources — see pendingProfile. */
+function whenSourcesReady(): Promise<void> {
+  if (state.sources.length) return Promise.resolve();
+  return new Promise((resolve) => {
+    const t = window.setInterval(() => {
+      if (state.sources.length) {
+        window.clearInterval(t);
+        resolve();
+      }
+    }, 100);
+  });
+}
 /** The country profile, created once the workspace exists (it renders into the inspector). */
 let profile: ReturnType<typeof createProfile> | undefined;
 /** The country table, for search and for turning a clicked mark's country into a profile. */
@@ -1831,8 +1843,18 @@ renderDesk();
 mapViewport = observeMapViewport(scene);
 
 profile = createProfile({
-  inspect: (html) => workspace!.inspect(html),
-  clearInspector: () => workspace!.clearInspector(),
+  inspect(html) {
+    workspace!.inspect(html);
+    // The Feeds/headlines desk and the inspector occupy the same slot.
+    // workspace.inspect() unhides the inspector but has no idea the desk
+    // exists; without this the desk kept covering a profile that had, in
+    // fact, opened correctly underneath it.
+    renderDesk();
+  },
+  clearInspector() {
+    workspace!.clearInspector();
+    renderDesk();
+  },
   focus: (lat, lon) => scene.flyTo({ lat, lon, south: lat - 18, north: lat + 18, west: lon - 28, east: lon + 28 }),
   showBoundary: (rings) => scene.setCountryBoundary(rings),
   showLayers(sources) {
@@ -1861,15 +1883,23 @@ void listCountries()
       countryByName.set(c.name.toLowerCase(), c);
     }
     if (pendingProfile) {
-      const [iso3, ...exclude] = pendingProfile.split("-");
+      const iso3AndExclude = pendingProfile;
       pendingProfile = null;
-      profile?.open(iso3, GRAPH_SOURCES);
-      // Exclusions from a shared link are re-applied once the first load has drawn.
-      if (exclude.length) {
-        setTimeout(() => {
-          for (const x of exclude) document.querySelector<HTMLElement>(`[data-exclude="${x}"]`)?.click();
-        }, 1500);
-      }
+      // profile.open() decides which layers to turn on from state.sources —
+      // if the first /feeds load has not landed yet that list is still
+      // empty and NOTHING gets enabled, silently. listCountries() and the
+      // first refresh() race each other on page load; wait for the one this
+      // actually depends on.
+      void whenSourcesReady().then(() => {
+        const [iso3, ...exclude] = iso3AndExclude.split("-");
+        profile?.open(iso3, GRAPH_SOURCES);
+        // Exclusions from a shared link are re-applied once the first load has drawn.
+        if (exclude.length) {
+          setTimeout(() => {
+            for (const x of exclude) document.querySelector<HTMLElement>(`[data-exclude="${x}"]`)?.click();
+          }, 1500);
+        }
+      });
     }
   })
   .catch(() => {});

@@ -264,6 +264,12 @@ export const GRAPH_SOURCES = [
   "alliances",
   "trade_partners",
   "migrant_stock",
+  "donor_projects",
+  "conflict_dyads",
+  "diplomatic_missions",
+  "fdi_positions",
+  "remittance_corridors",
+  "un_votes",
 ];
 
 /** Feeds whose objects move — must match TrailSources in the Go store. */

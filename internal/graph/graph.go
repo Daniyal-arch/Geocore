@@ -226,6 +226,138 @@ var specs = []spec{
 			return "minor"
 		},
 	},
+	{
+		Source: "donor_projects", Label: "Foreign development finance (OECD CRS)",
+		FromKey: "from", ToKey: "to", Value: "amount_usd", Unit: "USD", Year: "year",
+		bandKey: "status", bandOn: "in",
+		band: func(e []Edge) string {
+			// Same presence-count shape as china_projects, so the two read
+			// alike: how many live donors, not one figure that hides them.
+			n := 0
+			for _, x := range e {
+				if !x.Removed {
+					n++
+				}
+			}
+			switch {
+			case n == 0:
+				return "none"
+			case n >= 5:
+				return "major"
+			case n >= 2:
+				return "several"
+			}
+			return "few"
+		},
+	},
+	{
+		Source: "conflict_dyads", Label: "Conflict dyads (UCDP)",
+		FromKey: "from", ToKey: "to", Value: "intensity", Unit: "intensity", Year: "year",
+		bandKey: "conflict_band", bandOn: "in",
+		band: func(e []Edge) string {
+			// Undirected in the source data (side_a/side_b, not a payer and
+			// a payee), so both sides of the dyad count — mirrors
+			// migrant_stock's combined-sides shape rather than picking one.
+			war, active := false, false
+			for _, x := range e {
+				if x.Removed {
+					continue
+				}
+				if x.Value >= 2 {
+					war = true
+				}
+				if prop(x, "active") == "true" {
+					active = true
+				}
+			}
+			switch {
+			case war:
+				return "war"
+			case active:
+				return "active"
+			}
+			return "historical"
+		},
+	},
+	{
+		Source: "diplomatic_missions", Label: "Diplomatic missions (Lowy)",
+		FromKey: "from", ToKey: "to", Year: "",
+		bandKey: "reach_band", bandOn: "out",
+		band: func(e []Edge) string {
+			n := 0
+			for _, x := range e {
+				if !x.Removed {
+					n++
+				}
+			}
+			switch {
+			case n >= 150:
+				return "global"
+			case n >= 50:
+				return "regional"
+			}
+			return "limited"
+		},
+	},
+	{
+		Source: "fdi_positions", Label: "FDI positions (IMF DIP)",
+		FromKey: "from", ToKey: "to", Value: "usd", Unit: "USD", Share: "share_pct", Year: "year",
+		bandKey: "dependence_band", bandOn: "in",
+		band: func(e []Edge) string {
+			top := topShare(e, func(x Edge) bool { return prop(x, "direction") != "outward" })
+			switch {
+			case top >= 50:
+				return "captive"
+			case top >= 30:
+				return "concentrated"
+			}
+			return "diversified"
+		},
+	},
+	{
+		Source: "remittance_corridors", Label: "Remittance corridors (World Bank)",
+		FromKey: "from", ToKey: "to", Value: "usd_millions", Unit: "USD m", Year: "year",
+		bandKey: "dependence_band", bandOn: "in",
+		band: func(e []Edge) string {
+			total, top := 0.0, 0.0
+			for _, x := range e {
+				if x.Removed {
+					continue
+				}
+				total += x.Value
+				if x.Value > top {
+					top = x.Value
+				}
+			}
+			if total == 0 {
+				return "diversified"
+			}
+			switch pct := top / total * 100; {
+			case pct >= 50:
+				return "captive"
+			case pct >= 30:
+				return "concentrated"
+			}
+			return "diversified"
+		},
+	},
+	{
+		Source: "un_votes", Label: "UN vote alignment",
+		FromKey: "from", ToKey: "to", Value: "agreement_pct", Unit: "%", Year: "year",
+		bandKey: "bloc_alignment", bandOn: "out",
+		band: func(e []Edge) string {
+			top := 0.0
+			for _, x := range e {
+				if !x.Removed && x.Value > top {
+					top = x.Value
+				}
+			}
+			if top >= 90 {
+				return "aligned"
+			}
+			return "independent"
+		},
+	},
 }
 
 // Sources lists the layers a profile draws on, for the frontend to turn on.
