@@ -249,6 +249,7 @@ export const ROUTE_SOURCES = [
   "diplomatic_missions",
   "conflict_dyads",
   "fdi_positions",
+  "remittance_corridors",
 ];
 
 /**

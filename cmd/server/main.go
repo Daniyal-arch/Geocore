@@ -170,6 +170,7 @@ func main() {
 	reg.Add(feed.NewTradePartners())        // top-5 trade partners per reporter, 7 d (IMF IMTS, ex-DOTS — export concentration)
 	reg.Add(feed.NewConflictDyads())        // state-vs-state armed conflict dyads, 24 h (UCDP Dyadic v26.1 — latest year per dyad)
 	reg.Add(feed.NewFDIPositions())         // top-5 FDI investors/destinations per reporter, 7 d (IMF DIP, formerly CDIS)
+	reg.Add(feed.NewRemittances())          // sender→receiver remittance corridors, 90 d (World Bank/KNOMAD matrix, frozen 2021 vintage)
 	reg.Add(feed.NewAlliances())            // formal military alliances, 30 d (ATOP 5.1 dyads, 2018 — defense pacts drawn, all pacts counted)
 
 	// The country table every relationship layer and /graph resolve through.

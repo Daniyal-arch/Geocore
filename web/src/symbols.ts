@@ -565,6 +565,16 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [234, 179, 8],
     label: "FDI positions (IMF DIP)",
   },
+  remittance_corridors: {
+    group: "humanitarian",
+    // Sender to receiver, World Bank/KNOMAD's bilateral matrix — modelled,
+    // not observed, and frozen at its 2021 vintage since KNOMAD closed.
+    categoryProp: "dependence_band",
+    icon: "users",
+    size: 18,
+    color: [250, 204, 21],
+    label: "Remittance corridors (World Bank)",
+  },
   ucdp_conflict: {
     group: "conflict",
     categoryProp: "violence",
@@ -2187,6 +2197,13 @@ export function rangeFor(source: string, p: Point): number {
     }
 
     case "fdi_positions": {
+      const band = String(p.props?.dependence_band ?? "");
+      if (band === "captive") return RANGE.ALWAYS;
+      if (band === "concentrated") return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
+
+    case "remittance_corridors": {
       const band = String(p.props?.dependence_band ?? "");
       if (band === "captive") return RANGE.ALWAYS;
       if (band === "concentrated") return RANGE.CONTINENTAL;
