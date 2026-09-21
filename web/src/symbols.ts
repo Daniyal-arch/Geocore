@@ -534,6 +534,37 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [129, 140, 248],
     label: "Military alliances",
   },
+  conflict_dyads: {
+    group: "conflict",
+    // Latest year per state-vs-state dyad. War intensity is the headline;
+    // an active-but-minor dyad is context; a historical one is reference.
+    categoryProp: "conflict_band",
+    defaultOn: true,
+    icon: "shield-alert",
+    size: 20,
+    color: [239, 68, 68],
+    label: "Conflict dyads (UCDP)",
+  },
+  diplomatic_missions: {
+    group: "conflict",
+    // One arc per embassy/consulate post. A sender with 5 posts in one host
+    // draws 5 arcs — the source's own grain, not a summary.
+    categoryProp: "reach_band",
+    icon: "route",
+    size: 14,
+    color: [56, 189, 248],
+    label: "Diplomatic missions (Lowy)",
+  },
+  fdi_positions: {
+    group: "economy",
+    // Top-5 inward investors and outward destinations per reporter. Arrow
+    // is always the direction capital moved, investor to host.
+    categoryProp: "dependence_band",
+    icon: "chart",
+    size: 18,
+    color: [234, 179, 8],
+    label: "FDI positions (IMF DIP)",
+  },
   ucdp_conflict: {
     group: "conflict",
     categoryProp: "violence",
@@ -2138,6 +2169,27 @@ export function rangeFor(source: string, p: Point): number {
       const band = String(p.props?.alliance_band ?? "");
       if (band === "networked") return RANGE.ALWAYS;
       if (band === "few") return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
+
+    case "conflict_dyads": {
+      const band = String(p.props?.conflict_band ?? "");
+      if (band === "war") return RANGE.ALWAYS;
+      if (band === "active") return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
+
+    case "diplomatic_missions": {
+      const band = String(p.props?.reach_band ?? "");
+      if (band === "global") return RANGE.ALWAYS;
+      if (band === "regional") return RANGE.CONTINENTAL;
+      return RANGE.REGIONAL;
+    }
+
+    case "fdi_positions": {
+      const band = String(p.props?.dependence_band ?? "");
+      if (band === "captive") return RANGE.ALWAYS;
+      if (band === "concentrated") return RANGE.CONTINENTAL;
       return RANGE.REGIONAL;
     }
 
