@@ -586,6 +586,18 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [192, 132, 252],
     label: "UN vote alignment",
   },
+  chokepoints: {
+    group: "sea",
+    // 28 straits/canals, daily transit and volume from AIS. A bottleneck,
+    // not ordinary traffic — orange, distinct from the blues elsewhere
+    // in this group.
+    categoryProp: "traffic_band",
+    defaultOn: true,
+    icon: "anchor",
+    size: 20,
+    color: [251, 146, 60],
+    label: "Maritime chokepoints (IMF PortWatch)",
+  },
   ucdp_conflict: {
     group: "conflict",
     categoryProp: "violence",
@@ -2267,6 +2279,12 @@ export function rangeFor(source: string, p: Point): number {
       if (band === "captive") return RANGE.ALWAYS;
       if (band === "concentrated") return RANGE.CONTINENTAL;
       return RANGE.REGIONAL;
+    }
+
+    case "chokepoints": {
+      const band = String(p.props?.traffic_band ?? "");
+      if (band === "critical" || band === "high") return RANGE.ALWAYS;
+      return RANGE.CONTINENTAL;
     }
 
     case "remittance_corridors": {

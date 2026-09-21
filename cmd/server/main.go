@@ -173,6 +173,7 @@ func main() {
 	reg.Add(feed.NewRemittances())          // sender→receiver remittance corridors, 90 d (World Bank/KNOMAD matrix, frozen 2021 vintage)
 	reg.Add(feed.NewUNVotes())              // UNGA voting alignment, 30 d (Voeten dyad-year agreement scores — top-5/bottom-5 per state)
 	reg.Add(feed.NewDonorProjects())        // other donors' development finance, 7 d (OECD CRS — same sector legend as china_projects)
+	reg.Add(feed.NewChokepoints())          // maritime chokepoints, 6 h (IMF PortWatch — 28 straits/canals, daily transit + volume)
 	reg.Add(feed.NewAlliances())            // formal military alliances, 30 d (ATOP 5.1 dyads, 2018 — defense pacts drawn, all pacts counted)
 
 	// The country table every relationship layer and /graph resolve through.
