@@ -598,6 +598,16 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [251, 146, 60],
     label: "Maritime chokepoints (IMF PortWatch)",
   },
+  trade_by_mode: {
+    group: "economy",
+    // One US point (Census has no reporter dimension beyond the US) plus
+    // top-10 air-value partner arcs, major-hub great circle. No
+    // categoryProp — one point, nothing to group by.
+    icon: "plane",
+    size: 22,
+    color: [125, 211, 252],
+    label: "Trade by transport mode (US Census)",
+  },
   ucdp_conflict: {
     group: "conflict",
     categoryProp: "violence",
@@ -2280,6 +2290,9 @@ export function rangeFor(source: string, p: Point): number {
       if (band === "concentrated") return RANGE.CONTINENTAL;
       return RANGE.REGIONAL;
     }
+
+    case "trade_by_mode":
+      return RANGE.ALWAYS;
 
     case "chokepoints": {
       const band = String(p.props?.traffic_band ?? "");

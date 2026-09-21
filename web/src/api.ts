@@ -252,6 +252,7 @@ export const ROUTE_SOURCES = [
   "fdi_positions",
   "remittance_corridors",
   "un_votes",
+  "trade_by_mode",
 ];
 
 /**
