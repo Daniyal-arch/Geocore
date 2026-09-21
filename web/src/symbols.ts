@@ -575,6 +575,17 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [250, 204, 21],
     label: "Remittance corridors (World Bank)",
   },
+  un_votes: {
+    group: "conflict",
+    // Top-5 closest, bottom-5 most-opposed UNGA voting partners per state,
+    // latest session. High agreement is often bloc co-voting, not bilateral
+    // closeness — the tooltip says which states, not why.
+    categoryProp: "bloc_alignment",
+    icon: "route",
+    size: 16,
+    color: [192, 132, 252],
+    label: "UN vote alignment",
+  },
   ucdp_conflict: {
     group: "conflict",
     categoryProp: "violence",

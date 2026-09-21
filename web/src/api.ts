@@ -250,6 +250,7 @@ export const ROUTE_SOURCES = [
   "conflict_dyads",
   "fdi_positions",
   "remittance_corridors",
+  "un_votes",
 ];
 
 /**
