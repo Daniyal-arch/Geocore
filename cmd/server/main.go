@@ -175,6 +175,7 @@ func main() {
 	reg.Add(feed.NewDonorProjects())                          // other donors' development finance, 7 d (OECD CRS — same sector legend as china_projects)
 	reg.Add(feed.NewChokepoints())                            // maritime chokepoints, 6 h (IMF PortWatch — 28 straits/canals, daily transit + volume)
 	reg.Add(feed.NewTradeByMode(os.Getenv("CENSUS_API_KEY"))) // US trade by air/sea mode, 30 d (Census Intl Trade API — US-only, keyed)
+	reg.Add(feed.NewShippingLanes())                          // real sea shipping lanes, 7 d (Dijkstra over searoute-py's maritime network — Suez/Panama/Malacca)
 	reg.Add(feed.NewAlliances())                              // formal military alliances, 30 d (ATOP 5.1 dyads, 2018 — defense pacts drawn, all pacts counted)
 
 	// The country table every relationship layer and /graph resolve through.

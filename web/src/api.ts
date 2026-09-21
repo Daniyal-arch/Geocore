@@ -253,6 +253,7 @@ export const ROUTE_SOURCES = [
   "remittance_corridors",
   "un_votes",
   "trade_by_mode",
+  "shipping_lanes",
 ];
 
 /**

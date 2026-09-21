@@ -608,6 +608,16 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [125, 211, 252],
     label: "Trade by transport mode (US Census)",
   },
+  shipping_lanes: {
+    group: "sea",
+    // Real routed geometry through the maritime network graph — Suez,
+    // Panama, Malacca, not a straight line — weighted by trade_partners'
+    // top export pairs. Deeper cyan, distinct from ports/buoys/EEZ.
+    icon: "route",
+    size: 20,
+    color: [8, 145, 178],
+    label: "Shipping lanes (real routing)",
+  },
   ucdp_conflict: {
     group: "conflict",
     categoryProp: "violence",
