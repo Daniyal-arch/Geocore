@@ -18,7 +18,9 @@ import {
   searchPlaces,
   listCountries,
   GRAPH_SOURCES,
+  getAllBoundaries,
   type Country,
+  type CountryBoundary,
   type Place,
   type Point,
   type Trail,
@@ -45,6 +47,7 @@ import {
 } from "./symbols";
 import { billboardFor, blankIcons, hasIcon, ICON_NAMES } from "./billboards";
 import { createScene, type Picked, type MapMode } from "./scene";
+import { buildCountryIndex, countryAt } from "./geo";
 import type { OrbitElement } from "./orbits";
 import type { Gauge } from "./api";
 
@@ -174,6 +177,19 @@ const countryByISO3 = new Map<string, Country>();
 let pendingProfile: string | null = null;
 let workspace: ReturnType<typeof createWorkspace> | undefined;
 let mapViewport: ReturnType<typeof observeMapViewport> | undefined;
+
+/**
+ * Gates whether opening a country (search or a globe click) draws its
+ * relationship arcs, or just answers "what is this country" -- the direct
+ * fix for arcs appearing unasked-for on every search. Off by default; the
+ * Connections button in the map toolbar flips it, and the lite card's own
+ * "Show connections" button flips it on for that one profile without
+ * needing the toolbar at all.
+ */
+let relationsOn = false;
+/** Every country's outline, loaded once -- the borders basemap layer and the
+ * point-in-polygon index a globe click resolves against, both built from it. */
+let countryIndex: ReturnType<typeof buildCountryIndex> = [];
 let activePreset: Preset | null = null;
 let layerQuery = "";
 let activeLayersOnly = false;
@@ -272,6 +288,36 @@ spinBtn.onclick = () => {
   spinBtn.setAttribute("aria-pressed", String(state.spinning));
   spinBtn.classList.toggle("off", !state.spinning);
 };
+
+const bordersBtn = document.getElementById("borders") as HTMLButtonElement;
+let bordersOn = false;
+bordersBtn.onclick = () => {
+  bordersOn = !bordersOn;
+  scene.showBorders(bordersOn);
+  bordersBtn.setAttribute("aria-pressed", String(bordersOn));
+  bordersBtn.classList.toggle("off", !bordersOn);
+};
+
+/**
+ * Whether opening a country draws its relationship arcs, everywhere a
+ * country can be opened from (search AND a click on the globe). Off by
+ * default -- see the `relationsOn` declaration for why.
+ */
+const connectionsBtn = document.getElementById("connections-toggle") as HTMLButtonElement;
+const connectionsCount = connectionsBtn.querySelector<HTMLElement>(".mini-count")!;
+function setRelationsOn(on: boolean) {
+  relationsOn = on;
+  connectionsBtn.setAttribute("aria-pressed", String(on));
+  connectionsCount.textContent = on ? "on" : "off";
+  connectionsCount.classList.toggle("off", !on);
+}
+connectionsBtn.onclick = () => setRelationsOn(!relationsOn);
+
+/** Shown only while the open profile (if any) is actually drawing arcs. */
+function updateKindLegend() {
+  const legend = document.getElementById("kind-legend")!;
+  legend.hidden = profile?.state()?.mode !== "full";
+}
 
 /**
  * The legend shows the real icon, not a coloured dot.
@@ -1243,7 +1289,7 @@ function clearSelection() {
   renderDesk();
 }
 
-scene.onSelect((hit) => {
+scene.onSelect((hit, _x, _y, ground) => {
   pinned = hit;
   // A profile is a selection too; picking something else replaces it, and
   // the arcs it had narrowed come back.
@@ -1257,6 +1303,18 @@ scene.onSelect((hit) => {
   );
 
   if (!hit) {
+    // Nothing under the cursor: maybe empty ocean, maybe a country with no
+    // marker at that exact pixel. Resolving the ground point against the
+    // loaded boundaries is what makes "click Germany, click France" work at
+    // all -- the country itself has never been a pickable object before.
+    // fly=false: the camera is already looking at whatever was just
+    // clicked, so switching profiles here must not also relocate it.
+    const iso3 = ground ? countryAt(countryIndex, ground.lon, ground.lat) : null;
+    if (iso3) {
+      workspace?.navigate("explore");
+      profile?.open(iso3, GRAPH_SOURCES, relationsOn, false);
+      return;
+    }
     clearSelection();
     return;
   }
@@ -1380,7 +1438,7 @@ function go(i: number) {
   if (!h) return;
   workspace?.navigate("explore");
   if (h.kind === "country") {
-    profile?.open(h.iso3, GRAPH_SOURCES);
+    profile?.open(h.iso3, GRAPH_SOURCES, relationsOn);
   } else if (h.kind === "mark") {
     scene.flyTo({ lat: h.lat, lon: h.lon });
   } else {
@@ -1868,10 +1926,12 @@ profile = createProfile({
     // exists; without this the desk kept covering a profile that had, in
     // fact, opened correctly underneath it.
     renderDesk();
+    updateKindLegend();
   },
   clearInspector() {
     workspace!.clearInspector();
     renderDesk();
+    updateKindLegend();
   },
   focus: (lat, lon) => scene.flyTo({ lat, lon, south: lat - 18, north: lat + 18, west: lon - 28, east: lon + 28 }),
   showBoundary: (rings) => scene.setCountryBoundary(rings),
@@ -1923,7 +1983,10 @@ void listCountries()
       // actually depends on.
       void whenSourcesReady().then(() => {
         const [iso3, ...exclude] = iso3AndExclude.split("-");
-        profile?.open(iso3, GRAPH_SOURCES);
+        // A shared link always means the full profile -- someone sent this
+        // specifically to show the arcs and the what-if, regardless of
+        // whatever the Connections toggle happens to default to locally.
+        profile?.open(iso3, GRAPH_SOURCES, true);
         // Exclusions from a shared link are re-applied once the first load has drawn.
         if (exclude.length) {
           setTimeout(() => {
@@ -1932,6 +1995,16 @@ void listCountries()
         }
       });
     }
+  })
+  .catch(() => {});
+
+// Every country's outline, loaded once. Feeds both the borders basemap
+// layer and the point-in-polygon index a globe click resolves against —
+// a click works before this lands, it just cannot resolve to a country yet.
+void getAllBoundaries()
+  .then((list: CountryBoundary[]) => {
+    countryIndex = buildCountryIndex(list);
+    scene.setBorders(list);
   })
   .catch(() => {});
 

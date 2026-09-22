@@ -377,6 +377,19 @@ export const listCountries = () =>
 export const getCountryBoundary = (iso3: string) =>
   get<{ iso3: string; rings: Coord[][] }>(`/countries/${encodeURIComponent(iso3)}/boundary`);
 
+export interface CountryBoundary {
+  iso3: string;
+  rings: Coord[][];
+}
+
+/**
+ * Every country's outline in one call — for the borders basemap layer and
+ * for resolving a globe click to a country client-side (point-in-polygon
+ * against these rings), rather than a network round trip per click.
+ */
+export const getAllBoundaries = () =>
+  get<{ countries: CountryBoundary[] }>("/countries/boundaries").then((r) => r.countries);
+
 /**
  * One country's relationships, with the what-if applied server-side.
  * `exclude` removes partner countries from every layer; `close` removes

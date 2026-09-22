@@ -44,6 +44,15 @@ export interface ProfileState {
   iso3: string;
   exclude: string[];
   close: string[];
+  /**
+   * "lite" shows the country card only — capital, region, income, a
+   * relationship count once loaded — with no arcs drawn and no layer set
+   * replaced. "full" is the original behaviour: arcs on the map, per-layer
+   * toggles, the what-if. A click or search always starts in whichever
+   * mode the Connections toolbar button is set to; "Show connections" on
+   * the lite card switches THIS open profile to full without a refetch.
+   */
+  mode: "lite" | "full";
 }
 
 const BAND_WORDS: Record<string, string> = {
@@ -295,8 +304,39 @@ export function createProfile(deps: ProfileDeps) {
     </section>`;
   }
 
+  /**
+   * The stats-only card: what a country IS, no relationship data drawn on
+   * the map. This is the direct answer to "profile shouldn't show arcs by
+   * default" — a click or a search lands here unless Connections is on,
+   * and the map's own layer set is left exactly as the user had it.
+   */
+  function renderLite() {
+    if (!state) return;
+    const c = current?.country;
+    const stats = current
+      ? `<p class="pf-stat">${current.edges} relationship${current.edges === 1 ? "" : "s"} tracked across ${current.layers.length} categor${current.layers.length === 1 ? "y" : "ies"}.</p>`
+      : `<p class="pf-stat">Loading…</p>`;
+    deps.inspect(`<div class="pf pf-lite">
+      <div class="pf-head">
+        <span class="eyebrow">COUNTRY</span>
+        <h2>${esc(c?.name ?? state.iso3)} <small>${esc(c?.iso3 ?? state.iso3)}</small></h2>
+        <p>${esc([c?.capital, c?.region, c?.income].filter(Boolean).join(" · "))}</p>
+        ${stats}
+        <div class="pf-actions">
+          <button type="button" class="button button-subtle" data-profile-fly>${icon("globe")}Centre map</button>
+          <button type="button" class="button button-subtle" data-profile-close>${icon("x")}Close</button>
+        </div>
+      </div>
+      <button type="button" class="button button-primary pf-show-connections" data-show-connections>${icon("share")}Show connections on the map</button>
+    </div>`);
+  }
+
   function render() {
     if (!state) return;
+    if (state.mode === "lite") {
+      renderLite();
+      return;
+    }
     if (!current) {
       deps.inspect(`<div class="pf"><div class="pf-head"><span class="eyebrow">COUNTRY PROFILE</span><h2>${esc(state.iso3)}</h2><p>Loading relationships…</p></div></div>`);
       return;
@@ -322,15 +362,10 @@ export function createProfile(deps: ProfileDeps) {
           })
           .join("")}</div>`
       : "";
-    // What the three line styles on the map mean -- shown once the map
-    // actually has arcs to explain, not before.
-    const kindLegend = current.layers.length
-      ? `<div class="pf-legend">
-          <span><i class="pf-legend-flow"></i>Flow — money or people moving</span>
-          <span><i class="pf-legend-bond"></i>Bond — a standing tie</span>
-          <span><i class="pf-legend-conflict"></i>Conflict — an adversarial fact</span>
-        </div>`
-      : "";
+    // What the three line styles on the map mean now lives as a small
+    // floating strip on the globe itself (#kind-legend in index.html,
+    // toggled by main.ts) rather than repeated inside every profile card --
+    // it never changes per country, so it does not belong in the panel.
     const layers = current.layers.length
       ? current.layers.map((l) => layerBlock(l, c.name)).join("")
       : `<p class="pf-empty">No relationship layer has an edge for ${esc(c.name)} yet. Layers fill in as their sources finish loading.</p>`;
@@ -345,7 +380,6 @@ export function createProfile(deps: ProfileDeps) {
         </div>
       </div>
       ${toggles}
-      ${kindLegend}
       ${chips}
       ${layers}
       <p class="pf-note">${esc(current.note)}</p>
@@ -368,22 +402,39 @@ export function createProfile(deps: ProfileDeps) {
     }
   }
 
-  function open(iso3: string, relationshipSources: string[]) {
+  function open(iso3: string, relationshipSources: string[], full: boolean, fly: boolean) {
     const code = iso3.toUpperCase();
     if (state?.iso3 === code) return;
-    state = { iso3: code, exclude: [], close: [] };
+    state = { iso3: code, exclude: [], close: [], mode: full ? "full" : "lite" };
     current = null;
     render();
-    deps.showLayers(relationshipSources);
+    // Lite mode never touches the visible layer set -- that is the whole
+    // point of it existing: a click or a search answers "what is this
+    // country" without silently turning on fifteen arc layers.
+    if (full) deps.showLayers(relationshipSources);
     // The outline is its own fetch, independent of the graph: a slow or
     // failed graph load must never keep the country from being highlighted,
-    // and vice versa.
+    // and vice versa. Drawn in both modes -- it is a highlight, not a
+    // relationship arc, and confirms which country a click landed on.
     void getCountryBoundary(code)
       .then((b) => deps.showBoundary(b.rings))
       .catch(() => deps.showBoundary(null));
+    // fly=false for a click on the globe itself: the camera is already
+    // looking at the right place, or the user would not have been able to
+    // click it -- flying anyway is the opposite of "instant". Search still
+    // flies, since the camera could be looking anywhere.
     void load().then(() => {
-      if (current && current.country.lat) deps.focus(current.country.lat, current.country.lon, 9_000_000);
+      if (fly && current && current.country.lat) deps.focus(current.country.lat, current.country.lon, 9_000_000);
     });
+  }
+
+  /** Switch the currently open profile from lite to full, without a refetch. */
+  function showConnections() {
+    if (!state || state.mode === "full") return;
+    state.mode = "full";
+    deps.showLayers(deps_sources);
+    render();
+    deps.redraw();
   }
 
   function close() {
@@ -412,12 +463,18 @@ export function createProfile(deps: ProfileDeps) {
   // Delegated clicks inside the inspector.
   document.addEventListener("click", (event) => {
     const el = (event.target as Element).closest<HTMLElement>(
-      "[data-profile], [data-exclude], [data-restore], [data-profile-close], [data-profile-fly], [data-toggle-layer]",
+      "[data-profile], [data-exclude], [data-restore], [data-profile-close], [data-profile-fly], [data-toggle-layer], [data-show-connections]",
     );
     if (!el) return;
     if (el.dataset.profile !== undefined && el.dataset.profile !== "") {
       event.preventDefault();
-      open(el.dataset.profile, deps_sources);
+      // A partner button inside a full profile opens the partner the same
+      // way; inside a lite card there are none, since no edges are shown.
+      // Always flies -- a partner is usually off-screen, that is why it is
+      // interesting.
+      open(el.dataset.profile, deps_sources, state?.mode === "full", true);
+    } else if (el.hasAttribute("data-show-connections")) {
+      showConnections();
     } else if (el.dataset.exclude) {
       exclude(el.dataset.exclude);
     } else if (el.dataset.restore) {
@@ -437,9 +494,9 @@ export function createProfile(deps: ProfileDeps) {
   let deps_sources: string[] = [];
 
   return {
-    open(iso3: string, relationshipSources: string[]) {
+    open(iso3: string, relationshipSources: string[], full: boolean, fly = true) {
       deps_sources = relationshipSources;
-      open(iso3, relationshipSources);
+      open(iso3, relationshipSources, full, fly);
     },
     close,
     active: () => state?.iso3 ?? null,

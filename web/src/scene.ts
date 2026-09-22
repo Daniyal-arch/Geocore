@@ -183,12 +183,20 @@ export interface Scene {
     stamps: Map<string, string>,
     styleRevs: Map<string, number>,
   ): void;
-  /** Fires on click: the thing under the cursor, or null for empty space. */
-  onSelect(cb: (hit: Picked | null, x: number, y: number) => void): void;
+  /**
+   * Fires on click: the thing under the cursor, or null for empty space.
+   * `ground` is the clicked lon/lat on the globe surface itself, whether or
+   * not anything was also picked there — the caller uses it to resolve
+   * which country an empty-space click landed in.
+   */
+  onSelect(cb: (hit: Picked | null, x: number, y: number, ground: { lon: number; lat: number } | null) => void): void;
   /** Build line geometry. Called once per source; cheap to call again. */
   setRoutes(routes: Map<string, Route[]>): void;
   /** Highlight (or, with null, clear) one country's outline. */
   setCountryBoundary(rings: number[][][] | null): void;
+  /** Load every country's outline, for the borders basemap layer. */
+  setBorders(countries: { iso3: string; rings: number[][][] }[]): void;
+  showBorders(on: boolean): void;
   setSpinning(on: boolean): void;
   /** How many markers the current camera distance actually lets through. */
   /**
@@ -1428,6 +1436,66 @@ export function createScene(container: HTMLElement): Scene {
     scene.requestRender();
   }
 
+  /**
+   * Every country's outline at once — a political-map layer, independent of
+   * imagery basemap choice. Off by default (the "Borders" button), and one
+   * Primitive for all ~180 countries rather than one each: this is scenery,
+   * not a pickable layer, so there is nothing an id per-country would buy.
+   */
+  let bordersPrimitive: Primitive | null = null;
+  let bordersOn = false;
+  let bordersData: { iso3: string; rings: number[][][] }[] = [];
+  const BORDER_HEIGHT = 250; // below the profile highlight (ROUTE_HEIGHT-100) and every arc
+
+  function rebuildBorders() {
+    if (bordersPrimitive) {
+      scene.primitives.remove(bordersPrimitive);
+      bordersPrimitive = null;
+    }
+    if (!bordersData.length) return;
+    const color = Color.fromCssColorString("#7dd3fc").withAlpha(0.3);
+    const core: GeometryInstance[] = [];
+    for (const cb of bordersData) {
+      for (const ring of cb.rings) {
+        if (ring.length < 2) continue;
+        const flat: number[] = [];
+        for (const [lon, lat] of ring) flat.push(lon, lat);
+        core.push(
+          new GeometryInstance({
+            geometry: new PolylineGeometry({
+              positions: Cartesian3.fromDegreesArrayHeights(withHeight(flat, BORDER_HEIGHT)),
+              width: 1,
+              arcType: ArcType.GEODESIC,
+              vertexFormat: PolylineColorAppearance.VERTEX_FORMAT,
+            }),
+            attributes: { color: ColorGeometryInstanceAttribute.fromColor(color) },
+          }),
+        );
+      }
+    }
+    if (!core.length) return;
+    bordersPrimitive = scene.primitives.add(
+      new Primitive({
+        geometryInstances: core,
+        appearance: new PolylineColorAppearance({ translucent: true }),
+        asynchronous: true,
+        show: bordersOn,
+      }),
+    );
+    scene.requestRender();
+  }
+
+  function setBorders(countries: { iso3: string; rings: number[][][] }[]) {
+    bordersData = countries;
+    rebuildBorders();
+  }
+
+  function showBorders(on: boolean) {
+    bordersOn = on;
+    if (bordersPrimitive) bordersPrimitive.show = on;
+    scene.requestRender();
+  }
+
   /* ----------------------------------------------------------------- routes */
 
   const routePrimitives = new Map<string, Primitive[]>();
@@ -2458,6 +2526,8 @@ export function createScene(container: HTMLElement): Scene {
     showOverlay,
     setRoutes,
     setCountryBoundary,
+    setBorders,
+    showBorders,
     setSpinning(on: boolean) {
       spinning = on;
     },
@@ -2489,13 +2559,23 @@ export function createScene(container: HTMLElement): Scene {
       // controller for input.
       scene.canvas.addEventListener("click", (e) => {
         const ev = e as MouseEvent;
-        const picked = scene.pick(new Cartesian2(ev.offsetX, ev.offsetY));
+        const win = new Cartesian2(ev.offsetX, ev.offsetY);
+        const picked = scene.pick(win);
         const id = picked?.id;
         const hit =
           id && typeof id === "object" && ("point" in id || "route" in id)
             ? (id as Picked)
             : null;
-        cb(hit, ev.offsetX, ev.offsetY);
+        // The globe surface under the click, independent of whatever was
+        // picked there — this is what lets a click resolve to "which
+        // country", even on empty water/land with no marker underneath it.
+        let ground: { lon: number; lat: number } | null = null;
+        const cartesian = scene.camera.pickEllipsoid(win, scene.globe.ellipsoid);
+        if (cartesian) {
+          const carto = Cartographic.fromCartesian(cartesian);
+          ground = { lon: CesiumMath.toDegrees(carto.longitude), lat: CesiumMath.toDegrees(carto.latitude) };
+        }
+        cb(hit, ev.offsetX, ev.offsetY, ground);
       });
     },
     onHover(cb) {

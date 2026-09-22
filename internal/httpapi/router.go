@@ -148,6 +148,12 @@ type countriesOutput struct {
 	}
 }
 
+type allBoundariesOutput struct {
+	Body struct {
+		Countries []feed.CountryBoundary `json:"countries" doc:"Every loaded country's outline"`
+	}
+}
+
 type graphSourcesOutput struct {
 	Body struct {
 		Sources []string `json:"sources" doc:"Relationship layers a profile draws on"`
@@ -314,6 +320,22 @@ func New(s *store.Store, intervals map[string]time.Duration,
 		sort.Slice(out.Body.Countries, func(i, j int) bool {
 			return out.Body.Countries[i].Name < out.Body.Countries[j].Name
 		})
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "country-boundaries",
+		Method:      http.MethodGet,
+		Path:        "/countries/boundaries",
+		Summary:     "Every country outline",
+		Description: "Simplified boundary rings (Natural Earth 1:110m) for " +
+			"every loaded country in one response — a political basemap layer, " +
+			"and enough to resolve a map click to a country client-side " +
+			"without a request per click.",
+		Tags: []string{"Graph"},
+	}, func(ctx context.Context, _ *struct{}) (*allBoundariesOutput, error) {
+		out := &allBoundariesOutput{}
+		out.Body.Countries = feed.SharedBoundaries(nil).All()
 		return out, nil
 	})
 

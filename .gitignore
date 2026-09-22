@@ -7,6 +7,7 @@
 # go build output
 /geocore
 /geocore.exe
+/server.exe
 /bin/
 
 # go workspace

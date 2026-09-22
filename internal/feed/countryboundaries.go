@@ -90,6 +90,20 @@ func (b *BoundaryIndex) ByISO3(iso3 string) (CountryBoundary, bool) {
 	return cb, ok
 }
 
+// All returns every loaded boundary, for a client that wants the whole
+// political map at once — a borders basemap, or resolving a click's lat/lon
+// to a country without a network round trip per click. Empty, never nil,
+// before the index has loaded.
+func (b *BoundaryIndex) All() []CountryBoundary {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	out := make([]CountryBoundary, 0, len(b.byISO3))
+	for _, cb := range b.byISO3 {
+		out = append(out, cb)
+	}
+	return out
+}
+
 func (b *BoundaryIndex) Refresh(ctx context.Context) error {
 	var rows []CountryBoundary
 	err := cachedJSON("country_boundaries", boundariesCacheFile, boundariesCacheTTL, func() ([]byte, error) {
