@@ -2040,11 +2040,6 @@ profile = createProfile({
       render();
     }
   },
-  toggleLayer(source) {
-    if (state.visible.has(source)) state.visible.delete(source);
-    else state.visible.add(source);
-    render();
-  },
   isLayerOn: (source) => state.visible.has(source),
   redraw: render,
   notify: (message) => workspace!.notify(message),

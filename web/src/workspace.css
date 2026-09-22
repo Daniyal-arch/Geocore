@@ -423,11 +423,6 @@ body[data-page=explore] .connection-banner div > span { max-width: 350px; }
 .pf-hint svg { width: 11px; height: 11px; vertical-align: -2px; }
 .pf-whatif { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 9px; background: rgba(231, 187, 118, .08); }
 .pf-whatif .eyebrow { width: 100%; color: var(--warn); }
-.pf-toggles { display: flex; flex-wrap: wrap; gap: 6px; }
-.pf-toggle { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px 4px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 10.5px; font-weight: 600; cursor: pointer; opacity: .55; }
-.pf-toggle i { width: 7px; height: 7px; border-radius: 50%; background: var(--pf); flex-shrink: 0; }
-.pf-toggle.on { color: var(--ink); opacity: 1; border-color: var(--pf); background: color-mix(in srgb, var(--pf) 12%, var(--surface)); }
-.pf-toggle b { font-weight: 700; font-variant-numeric: tabular-nums; color: inherit; opacity: .75; }
 /*
  * The flow/bond/conflict key used to be re-printed inside every profile
  * card, even though it never changes per country -- pure repetition. It

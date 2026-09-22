@@ -54,6 +54,7 @@ import {
   Primitive,
   SceneMode,
   UrlTemplateImageryProvider,
+  SingleTileImageryProvider,
   VerticalOrigin,
   Viewer,
 } from "cesium";
@@ -322,6 +323,15 @@ export interface Basemap {
   credit: string;
   /** Shown under tiles that have not loaded yet. Match the imagery or it flashes. */
   base: [number, number, number];
+  /**
+   * true: `base` IS the whole basemap, not just its loading colour — one
+   * flat tile stretched over the globe, no network request ever made. Used
+   * for the "black" option: a pure-black data canvas is a real, common
+   * request for a globe whose content is arcs and points, and needs no
+   * imagery provider at all to deliver, which is also the cheapest and
+   * most keyless basemap this app can offer.
+   */
+  solid?: boolean;
 }
 
 /**
@@ -374,6 +384,15 @@ export const BASEMAPS: Basemap[] = [
     credit: "Esri, HERE, Garmin, © OpenStreetMap contributors",
     base: [18, 24, 30],
   },
+  {
+    id: "black",
+    label: "black (data)",
+    url: "",
+    maximumLevel: 0,
+    credit: "",
+    base: [0, 0, 0],
+    solid: true,
+  },
 ];
 
 /**
@@ -425,11 +444,29 @@ if (mapboxToken) {
 }
 
 /**
+ * A single 1×1 tile of `rgb`, stretched over the whole globe by Cesium as
+ * one texture — built on a canvas rather than a memorised base64 PNG, so
+ * its correctness does not depend on transcribing bytes right. No network
+ * request, at any zoom, ever.
+ */
+function solidTileURL(rgb: [number, number, number]): string {
+  const c = document.createElement("canvas");
+  c.width = c.height = 1;
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = `rgb(${rgb.join(",")})`;
+  ctx.fillRect(0, 0, 1, 1);
+  return c.toDataURL("image/png");
+}
+
+/**
  * NOTE THE {z}/{y}/{x} ORDER on the Esri services — row before column, unlike
  * almost every other XYZ service. Swapping them yields a plausible-looking map
  * of entirely the wrong places.
  */
 function makeBasemap(b: Basemap): ImageryLayer {
+  if (b.solid) {
+    return new ImageryLayer(new SingleTileImageryProvider({ url: solidTileURL(b.base) }));
+  }
   return new ImageryLayer(
     new UrlTemplateImageryProvider({
       url: b.url,

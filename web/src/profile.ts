@@ -30,8 +30,8 @@ export interface ProfileDeps {
   showLayers(sources: string[]): void;
   /** Put back whatever was visible before the profile opened. */
   restoreLayers(): void;
-  /** Flip one layer on/off without touching any other -- the per-relation toggle chips. */
-  toggleLayer(source: string): void;
+  /** Whether one layer is currently visible -- profile.layers() uses this to
+   * filter the floating colour key to what the map is actually drawing. */
   isLayerOn(source: string): boolean;
   /** Draw (or, with null, clear) the highlighted outline of one country. */
   showBoundary(rings: [number, number][][] | null): void;
@@ -381,30 +381,14 @@ export function createProfile(deps: ProfileDeps) {
           .map((x) => `<button type="button" class="pf-chip" data-restore="${esc(x)}" title="Put ${esc(x)} back">${esc(x)} ${icon("x")}</button>`)
           .join("")}<button type="button" class="text-button" data-restore="*">Reset</button></div>`
       : `<p class="pf-hint">Curious what happens if a partner disappears? Click the ${icon("x")} beside any name below to remove it and see what changes.</p>`;
-    // ONE TOGGLE PER RELATION, so "everything is on" has an out: this is
-    // the direct answer to "options like what relations of that country,
-    // not just everything" -- flip one off here and its arcs/marks vanish
-    // from the map without touching any other layer. Each one carries its
-    // own edge count now rather than being a bare label -- "a lot of
-    // keywords, there should be stats instead" -- which is also why the
-    // separate by-category chart this row used to sit above is gone from
-    // the full profile: it was the same dozen numbers said twice.
-    const toggles = current.layers.length
-      ? `<div class="pf-toggles">${current.layers
-          .map((l) => {
-            const sym = SYMBOLS[l.source];
-            const on = deps.isLayerOn(l.source);
-            const dot = sym?.color ? `rgb(${sym.color.join(",")})` : "currentColor";
-            const count = l.outbound.length + l.inbound.length;
-            return `<button type="button" class="pf-toggle${on ? " on" : ""}" data-toggle-layer="${esc(l.source)}" style="--pf:${dot}" aria-pressed="${on}"><i></i>${esc(l.label)}<b>${count}</b></button>`;
-          })
-          .join("")}</div>`
-      : "";
-    // Which colour is which layer now lives on the map itself, as a
-    // floating key beside the flow/bond/conflict legend (main.ts reads it
-    // via profile.layers(), below) -- "that should be on the legend side,
-    // not in the panel". The toggle row above still carries a colour dot
-    // per chip, but that is a control staying legible, not a legend.
+    // No per-layer toggle row here any more -- it was still "a lot of
+    // cards" even with a count stapled on each one, and this country
+    // already has both a legend (the floating flow/bond/conflict + colour
+    // key on the globe itself, via profile.layers() below) and its stats
+    // (this chart) without repeating either as a wall of buttons. Turning
+    // one layer off for just this country, if wanted, is still the main
+    // Layers panel's job -- one control surface for that, not two.
+    const chart = categoryChart(current.layers, "By category");
     const layers = current.layers.length
       ? current.layers.map((l) => layerBlock(l, c.name)).join("")
       : `<p class="pf-empty">No relationship layer has an edge for ${esc(c.name)} yet. Layers fill in as their sources finish loading.</p>`;
@@ -418,7 +402,7 @@ export function createProfile(deps: ProfileDeps) {
           <button type="button" class="button button-subtle" data-profile-close>${icon("x")}Close profile</button>
         </div>
       </div>
-      ${toggles}
+      ${chart}
       ${chips}
       ${layers}
       <p class="pf-note">${esc(current.note)}</p>
@@ -502,7 +486,7 @@ export function createProfile(deps: ProfileDeps) {
   // Delegated clicks inside the inspector.
   document.addEventListener("click", (event) => {
     const el = (event.target as Element).closest<HTMLElement>(
-      "[data-profile], [data-exclude], [data-restore], [data-profile-close], [data-profile-fly], [data-toggle-layer], [data-show-connections]",
+      "[data-profile], [data-exclude], [data-restore], [data-profile-close], [data-profile-fly], [data-show-connections]",
     );
     if (!el) return;
     if (el.dataset.profile !== undefined && el.dataset.profile !== "") {
@@ -522,9 +506,6 @@ export function createProfile(deps: ProfileDeps) {
       close();
     } else if (el.hasAttribute("data-profile-fly") && current?.country.lat) {
       deps.focus(current.country.lat, current.country.lon, 9_000_000);
-    } else if (el.dataset.toggleLayer) {
-      deps.toggleLayer(el.dataset.toggleLayer);
-      render(); // repaint this one pill's pressed state
     }
   });
 
