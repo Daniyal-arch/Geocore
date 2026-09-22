@@ -1232,11 +1232,13 @@ function clearSelection() {
   pinned = null;
   scene.focusOrbit(null);
   tip.style.display = "none";
-  // A profile is a selection too (see scene.onSelect below), and closing
-  // one is what tears its arcs down and restores whatever was visible
-  // before it opened -- without this, "Clear" (and every other path that
-  // calls clearSelection) hid the panel and left the arcs drawn.
-  profile?.close();
+  // NOT profile?.close() here. clearSelection() runs on every empty-space
+  // click while navigating -- rotating the globe, panning, an incidental
+  // click on open ocean -- and closing the profile on every one of those
+  // was itself a bug: arcs vanished the moment the camera moved. Only the
+  // few places below that actually REPLACE the layer set (Clear, loading a
+  // saved view, a preset) close the profile explicitly; everything else
+  // leaves it exactly as open as it was.
   workspace?.clearInspector();
   renderDesk();
 }
@@ -1774,6 +1776,7 @@ for (const [id, active] of [["layer-filter-all", false], ["layer-filter-active",
   };
 }
 document.getElementById("layers-clear")!.onclick = () => {
+  profile?.close();
   state.visible.clear();
   state.overlaysOn.clear();
   for (const overlay of state.overlays) scene.showOverlay(overlay.id, false);
@@ -1787,6 +1790,7 @@ workspace = createWorkspace({
   capture: () => ({ camera: scene.cameraView(), layers: [...state.visible], overlays: [...state.overlaysOn], exaggerate: state.exaggerate, mode: scene.mapMode() }),
   restore(view) {
     stopSpin();
+    profile?.close();
     clearSelection();
     setDetail(null);
     activePreset = null;
@@ -1802,6 +1806,7 @@ workspace = createWorkspace({
     render();
   },
   preset(preset) {
+    profile?.close();
     activePreset = preset;
     linkedLayers = null;
     state.visible.clear();

@@ -415,6 +415,12 @@ body[data-page=explore] .connection-banner div > span { max-width: 350px; }
 .pf-toggle { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px 4px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 10.5px; font-weight: 600; cursor: pointer; opacity: .55; }
 .pf-toggle i { width: 7px; height: 7px; border-radius: 50%; background: var(--pf); flex-shrink: 0; }
 .pf-toggle.on { color: var(--ink); opacity: 1; border-color: var(--pf); background: color-mix(in srgb, var(--pf) 12%, var(--surface)); }
+.pf-legend { display: flex; flex-wrap: wrap; gap: 12px; padding: 2px 0; font-size: 10px; color: var(--muted); }
+.pf-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.pf-legend i { width: 16px; height: 2px; flex-shrink: 0; }
+.pf-legend-flow { background: repeating-linear-gradient(90deg, var(--accent) 0 4px, transparent 4px 7px); box-shadow: 0 0 4px var(--accent); }
+.pf-legend-bond { background: repeating-linear-gradient(90deg, var(--muted) 0 3px, transparent 3px 5px); }
+.pf-legend-conflict { background: var(--err); height: 3px; }
 .pf-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 1px solid var(--warn); border-radius: 999px; background: transparent; color: var(--ink); font-size: 11px; font-weight: 600; }
 .pf-chip svg { width: 10px; height: 10px; }
 .pf-layer { display: grid; gap: 6px; padding: 10px 10px 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--pf); border-radius: 9px; background: var(--surface); }

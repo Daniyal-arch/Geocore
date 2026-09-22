@@ -1558,6 +1558,40 @@ export function createScene(container: HTMLElement): Scene {
     "remittance_corridors",
     "un_votes",
   ]);
+
+  /**
+   * ELEVEN LAYERS DRAWN THE SAME WAY IS ITS OWN CONFUSION.
+   *
+   * Colour alone (each layer's own symbol colour) is not enough to tell a
+   * weapons transfer from a remittance from a UN vote once several are on
+   * at once — they were all "a glowing arc with a moving dash", which
+   * reads as one undifferentiated thing. Three shapes of relationship get
+   * three shapes of line instead:
+   *
+   *  - FLOW  money and people actually moving: aid, investment, trade,
+   *    remittances. Glowing, animated, dashed core marching toward the
+   *    destination — motion is the honest visual for something that flows.
+   *  - BOND  a standing tie that is true on a given day, not a flow: a
+   *    treaty, an embassy, a UN voting pattern, where people have settled.
+   *    Thin, static, no glow — present, not moving.
+   *  - CONFLICT  an adversarial fact: an arms transfer, a fought war. Bold
+   *    and solid, no glow, no motion — a line that states something
+   *    starkly rather than showing it happening.
+   */
+  type RelationKind = "flow" | "bond" | "conflict";
+  const RELATION_KIND: Record<string, RelationKind> = {
+    china_projects: "flow",
+    donor_projects: "flow",
+    trade_partners: "flow",
+    fdi_positions: "flow",
+    remittance_corridors: "flow",
+    alliances: "bond",
+    diplomatic_missions: "bond",
+    un_votes: "bond",
+    migrant_stock: "bond",
+    arms_transfers: "conflict",
+    conflict_dyads: "conflict",
+  };
   // Above this many arcs for one source, the per-polyline glow+dash
   // materials would cost more draw calls than the view is worth — fall
   // back to the batched flat rendering every other Route uses.
@@ -1625,6 +1659,45 @@ export function createScene(container: HTMLElement): Scene {
 
   function addFlowArc(source: string, route: Route, positions: Cartesian3[], color: Color, rank: number, into: Polyline[]) {
     const id = { source, route };
+    const kind: RelationKind = RELATION_KIND[source] ?? "flow";
+
+    if (kind === "bond") {
+      // A standing tie, not a flow: thin, static, evenly dashed — present
+      // on the map the way a fact is present, never moving.
+      const bond = flowLines.add({
+        positions,
+        width: 1.6,
+        material: Material.fromType("PolylineDash", {
+          color: Color.fromAlpha(color, 0.85),
+          gapColor: Color.fromAlpha(color, 0.05),
+          dashLength: 10.0,
+        }),
+        id,
+      }) as Polyline;
+      into.push(bond);
+      return;
+    }
+
+    if (kind === "conflict") {
+      // An adversarial fact, stated rather than shown happening: bold,
+      // solid, no glow, no motion.
+      const line = flowLines.add({
+        positions,
+        width: 3.5,
+        material: Material.fromType("Color", { color: Color.fromAlpha(color, 0.9) }),
+        id,
+      }) as Polyline;
+      into.push(line);
+      return;
+    }
+
+    // kind === "flow": money or people actually moving. Only the biggest
+    // few edges per source get the full glow+dash treatment — animating
+    // every polyline's material every frame is real per-frame cost, and a
+    // hundred marching dashes converging on one country reads as static
+    // anyway once there are that many. profile.ts hands this function an
+    // already-weight-sorted list (biggest first), so "first N" IS
+    // "biggest N" — no re-ranking needed here.
     if (rank < FLOW_ANIMATE_MAX) {
       const glow = flowLines.add({
         positions,

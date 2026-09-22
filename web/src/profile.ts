@@ -311,6 +311,15 @@ export function createProfile(deps: ProfileDeps) {
           })
           .join("")}</div>`
       : "";
+    // What the three line styles on the map mean -- shown once the map
+    // actually has arcs to explain, not before.
+    const kindLegend = current.layers.length
+      ? `<div class="pf-legend">
+          <span><i class="pf-legend-flow"></i>Flow — money or people moving</span>
+          <span><i class="pf-legend-bond"></i>Bond — a standing tie</span>
+          <span><i class="pf-legend-conflict"></i>Conflict — an adversarial fact</span>
+        </div>`
+      : "";
     const layers = current.layers.length
       ? current.layers.map((l) => layerBlock(l, c.name)).join("")
       : `<p class="pf-empty">No relationship layer has an edge for ${esc(c.name)} yet. Layers fill in as their sources finish loading.</p>`;
@@ -325,6 +334,7 @@ export function createProfile(deps: ProfileDeps) {
         </div>
       </div>
       ${toggles}
+      ${kindLegend}
       ${chips}
       ${layers}
       <p class="pf-note">${esc(current.note)}</p>
