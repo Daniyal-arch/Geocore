@@ -44,6 +44,7 @@ import {
   Occluder,
   PointPrimitiveCollection,
   PolylineCollection,
+  EllipsoidGeodesic,
   PolygonGeometry,
   PolygonHierarchy,
   PerInstanceColorAppearance,
@@ -59,7 +60,7 @@ import {
 // NOTE: widgets.css is injected by vite-plugin-cesium in both dev and build.
 // Importing it here as well shipped the same 30 kB twice.
 
-import type { Billboard, PointPrimitive, OrthographicOffCenterFrustum } from "cesium";
+import type { Billboard, PointPrimitive, Polyline, OrthographicOffCenterFrustum } from "cesium";
 import type { Point, Route, Trail } from "./api";
 import { propagate, type OrbitElement } from "./orbits";
 import { symbolFor, sizeFor, colorFor, rangeFor, isFiltered, RANGE } from "./symbols";
@@ -1521,6 +1522,142 @@ export function createScene(container: HTMLElement): Scene {
     return [floor, Math.max(roof, floor + 1)];
   }
 
+  /**
+   * RELATIONSHIP ARCS GET A DIFFERENT TREATMENT FROM EVERY OTHER LINE ON THIS
+   * GLOBE, AND ONLY WHEN THERE ARE FEW OF THEM.
+   *
+   * A cable or a hazard outline is infrastructure or a fact about the
+   * ground; the eleven relationship layers (arms, trade, aid, alliances...)
+   * are the "who sends what to whom" arcs a country profile is built
+   * around, and a normal reader has to be able to tell "money moving from
+   * China to Kenya" apart from "a submarine cable" at a glance. So instead
+   * of the flat, ground-hugging line every other Route gets, a relationship
+   * arc RISES — a real height-varying curve peaking at its midpoint, the
+   * same visual language flight-path globes use — with a soft glow and a
+   * flowing dashed core that marches from origin to destination.
+   *
+   * THIS IS TIER-GATED ON COUNT, NOT ON WHETHER A PROFILE IS OPEN. Scene.ts
+   * has no idea what a country profile is — profile.ts already narrows a
+   * relationship source down to one country's arcs before calling
+   * setRoutes, so "few enough to arc nicely" and "a profile is open" are
+   * the same condition in practice. Browsing china_projects unfiltered
+   * (5,775 arcs) falls back to the cheap flat rendering automatically; open
+   * a profile and its dozen-or-so arcs get the full treatment. No source in
+   * this codebase needs to know which situation it is in.
+   */
+  const RELATIONSHIP_SOURCES = new Set([
+    "china_projects",
+    "donor_projects",
+    "arms_transfers",
+    "alliances",
+    "trade_partners",
+    "migrant_stock",
+    "conflict_dyads",
+    "diplomatic_missions",
+    "fdi_positions",
+    "remittance_corridors",
+    "un_votes",
+  ]);
+  // Above this many arcs for one source, the per-polyline glow+dash
+  // materials would cost more draw calls than the view is worth — fall
+  // back to the batched flat rendering every other Route uses.
+  const ARC_TIER_MAX = 400;
+
+  const flowLines = scene.primitives.add(new PolylineCollection()) as PolylineCollection;
+  const flowLinesBySource = new Map<string, Polyline[]>();
+  // Every flowing polyline in one flat list, so the animation loop below
+  // does not have to walk the by-source map every frame.
+  const flowAnimated: { line: Polyline; speed: number }[] = [];
+
+  /**
+   * A real height-varying curve between two points, not a flat line.
+   *
+   * EllipsoidGeodesic gives the correct surface path (so the arc still
+   * follows the shortest route over the globe, same as arcType GEODESIC
+   * would); the height at each sample follows a sine curve peaking at the
+   * midpoint, scaled by the route's own distance — a hop across a border
+   * arcs gently, a hop across the planet arcs dramatically, the same
+   * proportion a real flight-path visualisation uses. Sampled densely
+   * enough (48 points) that PolylineCollection's straight chords between
+   * consecutive points are visually indistinguishable from the curve —
+   * see the "WHY NOT PolylineCollection" note above on flat cables, which
+   * this deliberately does not apply to: that problem is chords sagging
+   * BELOW the surface on a near-ground line, and every point here is
+   * already tens to hundreds of kilometres up.
+   */
+  const ARC_SAMPLES = 48;
+  const ARC_HEIGHT_RATIO = 0.14;
+  const ARC_MIN_PEAK_M = 60_000;
+  const ARC_MAX_PEAK_M = 900_000;
+
+  function arcedPositions(fromLon: number, fromLat: number, toLon: number, toLat: number): Cartesian3[] {
+    const start = Cartographic.fromDegrees(fromLon, fromLat);
+    const end = Cartographic.fromDegrees(toLon, toLat);
+    const geodesic = new EllipsoidGeodesic(start, end);
+    const distanceM = geodesic.surfaceDistance;
+    const peak = CesiumMath.clamp(distanceM * ARC_HEIGHT_RATIO, ARC_MIN_PEAK_M, ARC_MAX_PEAK_M);
+    const positions: Cartesian3[] = [];
+    for (let i = 0; i <= ARC_SAMPLES; i++) {
+      const t = i / ARC_SAMPLES;
+      const carto = geodesic.interpolateUsingFraction(t);
+      const height = ROUTE_HEIGHT + peak * Math.sin(t * Math.PI);
+      positions.push(Cartesian3.fromRadians(carto.longitude, carto.latitude, height));
+    }
+    return positions;
+  }
+
+  /**
+   * One relationship arc, as two polylines sharing the same curve: a wide,
+   * soft, steady glow underneath and a bright, flowing dashed core on top.
+   * The dash is what makes a reader's eye follow it from one country to
+   * the other without being told to — the direction of flow IS the claim.
+   *
+   * FRESH Material every time, never shared — see the note above on why a
+   * cached Material gets destroyed out from under a polyline.
+   */
+  function addFlowArc(source: string, positions: Cartesian3[], color: Color, into: Polyline[]) {
+    const glow = flowLines.add({
+      positions,
+      width: 9,
+      material: Material.fromType("PolylineGlow", {
+        color: Color.fromAlpha(color, 0.55),
+        glowPower: 0.18,
+      }),
+    }) as Polyline;
+    const flow = flowLines.add({
+      positions,
+      width: 3,
+      material: Material.fromType("PolylineDash", {
+        color,
+        gapColor: Color.fromAlpha(color, 0.05),
+        dashLength: 14.0,
+      }),
+    }) as Polyline;
+    into.push(glow, flow);
+    // A longer arc's dash should not crawl at the same apparent speed as a
+    // short one, or a hop next door looks frantic next to one across the
+    // planet — scale by the number of dash cycles the path actually spans.
+    const speed = 0.6 + Math.min(positions.length / ARC_SAMPLES, 3) * 0.15;
+    flowAnimated.push({ line: flow, speed });
+  }
+
+  let lastFlowAt = 0;
+  scene.preRender.addEventListener(() => {
+    if (!flowAnimated.length) return;
+    const now = performance.now();
+    const dt = lastFlowAt ? Math.min((now - lastFlowAt) / 1000, 0.1) : 0;
+    lastFlowAt = now;
+    if (dt <= 0) return;
+    for (const { line, speed } of flowAnimated) {
+      const mat = line.material;
+      if (!mat?.uniforms) continue;
+      // Negative: the dash pattern's own texture runs start-to-end along
+      // the positions array, so decreasing the offset is what reads as
+      // motion FROM the first position TOWARD the last.
+      mat.uniforms.dashOffset -= dt * speed * 40.0;
+    }
+  });
+
   function setRoutes(routes: Map<string, Route[]>) {
     for (const [source, list] of routes) {
       const sig = routeSignature(list);
@@ -1535,6 +1672,17 @@ export function createScene(container: HTMLElement): Scene {
         for (const prim of old) scene.primitives.remove(prim);
         routePrimitives.delete(source);
       }
+      const oldFlow = flowLinesBySource.get(source);
+      if (oldFlow) {
+        for (const line of oldFlow) {
+          flowLines.remove(line);
+          const idx = flowAnimated.findIndex((f) => f.line === line);
+          if (idx >= 0) flowAnimated.splice(idx, 1);
+        }
+        flowLinesBySource.delete(source);
+      }
+      const useFlowArc = RELATIONSHIP_SOURCES.has(source) && list.length > 0 && list.length <= ARC_TIER_MAX;
+      const flowBuilt: Polyline[] = [];
 
       const core: GeometryInstance[] = [];
       const fills: GeometryInstance[] = [];
@@ -1639,6 +1787,20 @@ export function createScene(container: HTMLElement): Scene {
           }
         }
 
+        if (useFlowArc && route.segments.length === 1 && route.segments[0].length === 2) {
+          // The relationship-arc contract: every route in these eleven
+          // sources is exactly one two-point segment, origin to
+          // destination (see graph.go's own doc comment on the same
+          // contract). A route that somehow carries more points — it
+          // should not, but nothing enforces it client-side — falls
+          // through to the ordinary flat rendering below instead of
+          // guessing which two points are the real endpoints.
+          const [[fromLon, fromLat], [toLon, toLat]] = route.segments[0];
+          const positions = arcedPositions(fromLon, fromLat, toLon, toLat);
+          addFlowArc(source, positions, color, flowBuilt);
+          continue;
+        }
+
         for (const seg of route.segments) {
           if (seg.length < 2) continue;
           const flat: number[] = [];
@@ -1661,6 +1823,7 @@ export function createScene(container: HTMLElement): Scene {
 
         }
       }
+      if (flowBuilt.length) flowLinesBySource.set(source, flowBuilt);
 
       if (!core.length) continue;
 

@@ -57,6 +57,35 @@ const BAND_WORDS: Record<string, string> = {
   minor: "minor",
   major: "major presence",
   several: "several projects",
+  aligned: "usually votes the same way",
+  independent: "votes independently",
+  war: "at war",
+  active: "in active conflict",
+  historical: "conflict in the past, not now",
+  global: "embassies worldwide",
+  regional: "embassies in the region",
+  limited: "few embassies abroad",
+};
+
+/**
+ * ONE PLAIN SENTENCE PER LAYER, for a reader who has never seen the word
+ * "bilateral" — this is what the layer counts, in the words a normal
+ * person would use, shown above the technical detail rather than instead
+ * of it. Keyed by source so a new relationship layer without an entry
+ * here just shows nothing extra, never a placeholder.
+ */
+const LAYER_PLAIN: Record<string, string> = {
+  china_projects: "Money China lent or gave for specific projects abroad — roads, dams, power plants, ports.",
+  donor_projects: "Money the United States, European countries, Japan and other donors gave or lent for development projects.",
+  arms_transfers: "Weapons and military equipment bought from, or sold to, other countries.",
+  alliances: "Formal defence treaties — countries that have promised to help each other militarily.",
+  trade_partners: "The countries this one buys from and sells to the most.",
+  migrant_stock: "Where this country's people have settled abroad, and who has settled here.",
+  conflict_dyads: "Countries this one has fought, and how recently.",
+  diplomatic_missions: "Embassies and consulates this country keeps in other countries.",
+  fdi_positions: "Foreign companies that own stakes in this country's businesses, and vice versa.",
+  remittance_corridors: "Money sent home by people working abroad.",
+  un_votes: "Countries that tend to vote the same way as this one at the United Nations.",
 };
 
 const compact = (n: number) =>
@@ -168,7 +197,26 @@ export function createProfile(deps: ProfileDeps) {
     </li>`;
   }
 
-  function layerBlock(l: GraphLayer): string {
+  /**
+   * The single fact a layer full of rows exists to answer: who is at the
+   * top, and by how much. Built from the layer's own top-ranked edge
+   * (already sorted server-side) rather than restated as prose elsewhere,
+   * so it can never drift out of sync with the list underneath it.
+   */
+  function headline(l: GraphLayer): string {
+    const side = l.outbound.length ? "out" : l.inbound.length ? "in" : null;
+    if (!side) return "";
+    const top = (side === "out" ? l.outbound : l.inbound)[0];
+    if (!top) return "";
+    const name = side === "out" ? top.to : top.from;
+    const verb = side === "out" ? "Most goes to" : "Most comes from";
+    const amount = money(top);
+    const pct = top.share_pct ? ` — ${top.share_pct.toFixed(0)}% of the total` : "";
+    if (!amount && !pct) return `${verb} <b>${esc(name)}</b>.`;
+    return `${verb} <b>${esc(name)}</b>${amount ? `, ${amount}` : ""}${pct}.`;
+  }
+
+  function layerBlock(l: GraphLayer, countryName: string): string {
     const sym = SYMBOLS[l.source];
     const color = sym?.color ? `rgb(${sym.color.join(",")})` : "currentColor";
     const moved = l.band_after && l.band_after !== l.band;
@@ -177,15 +225,21 @@ export function createProfile(deps: ProfileDeps) {
           moved ? ` ${icon("arrow-right")} <b>${esc(BAND_WORDS[l.band_after!] ?? l.band_after)}</b>` : ""
         }</span>`
       : "";
-    const cov = l.coverage_pct ? `<small class="pf-cov">published edges cover ${l.coverage_pct.toFixed(0)}% of total</small>` : "";
+    const plain = LAYER_PLAIN[l.source] ? `<p class="pf-plain">${esc(LAYER_PLAIN[l.source])}</p>` : "";
+    const head = headline(l);
+    const cov = l.coverage_pct
+      ? `<small class="pf-cov">based on the ${l.outbound.length + l.inbound.length} biggest reported — about ${l.coverage_pct.toFixed(0)}% of the true total</small>`
+      : "";
     const out = l.outbound.length
-      ? `<h4>Outbound <span>${l.outbound.length}</span></h4><ul class="pf-edges">${l.outbound.slice(0, 12).map((e) => edgeRow(e, "out")).join("")}</ul>`
+      ? `<h4>${esc(countryName)} → others <span>${l.outbound.length}</span></h4><ul class="pf-edges">${l.outbound.slice(0, 12).map((e) => edgeRow(e, "out")).join("")}</ul>`
       : "";
     const inn = l.inbound.length
-      ? `<h4>Inbound <span>${l.inbound.length}</span></h4><ul class="pf-edges">${l.inbound.slice(0, 12).map((e) => edgeRow(e, "in")).join("")}</ul>`
+      ? `<h4>Others → ${esc(countryName)} <span>${l.inbound.length}</span></h4><ul class="pf-edges">${l.inbound.slice(0, 12).map((e) => edgeRow(e, "in")).join("")}</ul>`
       : "";
     return `<section class="pf-layer" style="--pf:${color}">
       <header><i></i><h3>${esc(l.label)}</h3>${band}</header>
+      ${plain}
+      ${head ? `<p class="pf-headline">${head}</p>` : ""}
       ${cov}
       ${out}${inn}
     </section>`;
@@ -203,9 +257,9 @@ export function createProfile(deps: ProfileDeps) {
       ? `<div class="pf-whatif"><span class="eyebrow">WHAT IF · REMOVED</span>${excluded
           .map((x) => `<button type="button" class="pf-chip" data-restore="${esc(x)}" title="Put ${esc(x)} back">${esc(x)} ${icon("x")}</button>`)
           .join("")}<button type="button" class="text-button" data-restore="*">Reset</button></div>`
-      : `<p class="pf-hint">Click ${icon("x")} beside any partner to see what the bands become without it.</p>`;
+      : `<p class="pf-hint">Curious what happens if a partner disappears? Click the ${icon("x")} beside any name below to remove it and see what changes.</p>`;
     const layers = current.layers.length
-      ? current.layers.map(layerBlock).join("")
+      ? current.layers.map((l) => layerBlock(l, c.name)).join("")
       : `<p class="pf-empty">No relationship layer has an edge for ${esc(c.name)} yet. Layers fill in as their sources finish loading.</p>`;
     deps.inspect(`<div class="pf">
       <div class="pf-head">

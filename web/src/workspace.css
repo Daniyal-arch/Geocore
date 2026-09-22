@@ -424,6 +424,9 @@ body[data-page=explore] .connection-banner div > span { max-width: 350px; }
 .pf-band.moved b { color: var(--ink); }
 .pf-band svg { width: 10px; height: 10px; vertical-align: -1px; }
 .pf-cov { color: var(--muted); font-size: 10px; }
+.pf-plain { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+.pf-headline { margin: 2px 0 0; font-size: 13px; font-weight: 500; color: var(--ink); }
+.pf-headline b { color: var(--pf); font-weight: 700; }
 .pf-edges { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .pf-edge { display: grid; grid-template-columns: minmax(0, 1.3fr) auto minmax(0, 1fr) 24px; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid #ffffff08; font-size: 11.5px; }
 .pf-edge:last-child { border-bottom: 0; }
