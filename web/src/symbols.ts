@@ -629,6 +629,16 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [217, 70, 239],
     label: "Electricity interconnectors (PyPSA-Eur)",
   },
+  gas_pipelines: {
+    group: "infrastructure",
+    // Real digitized pipeline routes, not chords — path waypoints spliced
+    // in from the source's own param block. Amber, distinct from the
+    // fuchsia grid_interconnectors sits at in the same group.
+    icon: "plug",
+    size: 18,
+    color: [245, 158, 11],
+    label: "Gas pipelines (SciGRID)",
+  },
   ucdp_conflict: {
     group: "conflict",
     categoryProp: "violence",
@@ -2334,6 +2344,9 @@ export function rangeFor(source: string, p: Point): number {
 
     case "grid_interconnectors":
       return p.props?.kind === "DC" ? RANGE.ALWAYS : RANGE.REGIONAL;
+
+    case "gas_pipelines":
+      return RANGE.REGIONAL;
 
     case "chokepoints": {
       const band = String(p.props?.traffic_band ?? "");

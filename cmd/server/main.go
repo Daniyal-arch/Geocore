@@ -178,6 +178,7 @@ func main() {
 	reg.Add(feed.NewShippingLanes())                          // real sea shipping lanes, 7 d (Dijkstra over searoute-py's maritime network — Suez/Panama/Malacca)
 	reg.Add(feed.NewRoadCorridors())                          // Asian Highway + European E-road network, 30 d (OSM route relations — the real land-trade-corridor answer)
 	reg.Add(feed.NewGridInterconnectors())                    // cross-border electricity grid, 30 d (PyPSA-Eur open HV grid — 200 AC + 29 DC, real undersea/underground cables)
+	reg.Add(feed.NewGasPipelines())                           // cross-border gas pipeline segments, 30 d (SciGRID_gas IGGIELGN — real digitized routes)
 	reg.Add(feed.NewAlliances())                              // formal military alliances, 30 d (ATOP 5.1 dyads, 2018 — defense pacts drawn, all pacts counted)
 
 	// The country table every relationship layer and /graph resolve through.

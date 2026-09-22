@@ -256,6 +256,7 @@ export const ROUTE_SOURCES = [
   "shipping_lanes",
   "road_corridors",
   "grid_interconnectors",
+  "gas_pipelines",
 ];
 
 /**
