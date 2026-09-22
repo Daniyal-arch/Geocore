@@ -313,10 +313,33 @@ function setRelationsOn(on: boolean) {
 }
 connectionsBtn.onclick = () => setRelationsOn(!relationsOn);
 
-/** Shown only while the open profile (if any) is actually drawing arcs. */
+/**
+ * The two floating keys beside the globe: which SHAPE means what (flow/
+ * bond/conflict, fixed, from index.html) and which COLOUR means what
+ * (this profile's own active layers, rebuilt every time). Both shown only
+ * while a full profile is actually drawing arcs -- "which line represents
+ * what... on the legend side, not in the panel" is the direct reason the
+ * colour key exists here instead of as a row of dots inside the panel.
+ */
 function updateKindLegend() {
-  const legend = document.getElementById("kind-legend")!;
-  legend.hidden = profile?.state()?.mode !== "full";
+  const kind = document.getElementById("kind-legend")!;
+  const on = profile?.state()?.mode === "full";
+  kind.hidden = !on;
+
+  const src = document.getElementById("source-legend")!;
+  const layers = on ? profile?.layers() : null;
+  if (!layers || !layers.length) {
+    src.hidden = true;
+    return;
+  }
+  src.innerHTML = layers
+    .slice(0, 12)
+    .map((l) => {
+      const dot = l.color ? `rgb(${l.color.join(",")})` : "currentColor";
+      return `<span style="--pf:${dot}" title="${esc(l.label)}"><i></i>${esc(l.label)}</span>`;
+    })
+    .join("");
+  src.hidden = false;
 }
 
 /**

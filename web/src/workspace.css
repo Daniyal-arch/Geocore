@@ -427,6 +427,7 @@ body[data-page=explore] .connection-banner div > span { max-width: 350px; }
 .pf-toggle { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px 4px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 10.5px; font-weight: 600; cursor: pointer; opacity: .55; }
 .pf-toggle i { width: 7px; height: 7px; border-radius: 50%; background: var(--pf); flex-shrink: 0; }
 .pf-toggle.on { color: var(--ink); opacity: 1; border-color: var(--pf); background: color-mix(in srgb, var(--pf) 12%, var(--surface)); }
+.pf-toggle b { font-weight: 700; font-variant-numeric: tabular-nums; color: inherit; opacity: .75; }
 /*
  * The flow/bond/conflict key used to be re-printed inside every profile
  * card, even though it never changes per country -- pure repetition. It
@@ -441,6 +442,18 @@ body[data-page=explore] .connection-banner div > span { max-width: 350px; }
 .kl-conflict { background: var(--err); height: 3px; }
 body[data-page=explore] .kind-legend { bottom: 75px; left: 20px; background: #101a27dc; border-color: #344151; }
 @media (max-width: 640px) { body[data-page=explore] .kind-legend { bottom: 88px; left: 12px; } }
+
+/*
+ * Which colour is which LAYER, stacked directly above the shape key —
+ * "which line represents what... on the legend side, not in the panel".
+ * Rebuilt from the open profile's own active layers (main.ts,
+ * updateKindLegend); empty or no profile, hidden entirely.
+ */
+.source-legend { position: absolute; left: 15px; bottom: 116px; z-index: 10; display: flex; flex-wrap: wrap; gap: 6px 10px; max-width: 340px; padding: 6px 10px; font-size: 10px; color: var(--muted); background: #14202fe6; border: 1px solid #39495e; border-radius: 8px; backdrop-filter: blur(8px); }
+.source-legend span { display: inline-flex; align-items: center; gap: 5px; cursor: default; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+.source-legend i { width: 8px; height: 8px; border-radius: 50%; background: var(--pf); flex-shrink: 0; }
+body[data-page=explore] .source-legend { bottom: 113px; left: 20px; background: #101a27dc; border-color: #344151; }
+@media (max-width: 640px) { body[data-page=explore] .source-legend { bottom: 126px; left: 12px; max-width: calc(100vw - 24px); } }
 .pf-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 1px solid var(--warn); border-radius: 999px; background: transparent; color: var(--ink); font-size: 11px; font-weight: 600; }
 .pf-chip svg { width: 10px; height: 10px; }
 .pf-layer { display: grid; gap: 6px; padding: 10px 10px 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--pf); border-radius: 9px; background: var(--surface); }

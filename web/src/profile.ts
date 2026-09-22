@@ -384,22 +384,27 @@ export function createProfile(deps: ProfileDeps) {
     // ONE TOGGLE PER RELATION, so "everything is on" has an out: this is
     // the direct answer to "options like what relations of that country,
     // not just everything" -- flip one off here and its arcs/marks vanish
-    // from the map without touching any other layer.
+    // from the map without touching any other layer. Each one carries its
+    // own edge count now rather than being a bare label -- "a lot of
+    // keywords, there should be stats instead" -- which is also why the
+    // separate by-category chart this row used to sit above is gone from
+    // the full profile: it was the same dozen numbers said twice.
     const toggles = current.layers.length
       ? `<div class="pf-toggles">${current.layers
           .map((l) => {
             const sym = SYMBOLS[l.source];
             const on = deps.isLayerOn(l.source);
             const dot = sym?.color ? `rgb(${sym.color.join(",")})` : "currentColor";
-            return `<button type="button" class="pf-toggle${on ? " on" : ""}" data-toggle-layer="${esc(l.source)}" style="--pf:${dot}" aria-pressed="${on}"><i></i>${esc(l.label)}</button>`;
+            const count = l.outbound.length + l.inbound.length;
+            return `<button type="button" class="pf-toggle${on ? " on" : ""}" data-toggle-layer="${esc(l.source)}" style="--pf:${dot}" aria-pressed="${on}"><i></i>${esc(l.label)}<b>${count}</b></button>`;
           })
           .join("")}</div>`
       : "";
-    const chart = categoryChart(current.layers, "By category");
-    // What the three line styles on the map mean now lives as a small
-    // floating strip on the globe itself (#kind-legend in index.html,
-    // toggled by main.ts) rather than repeated inside every profile card --
-    // it never changes per country, so it does not belong in the panel.
+    // Which colour is which layer now lives on the map itself, as a
+    // floating key beside the flow/bond/conflict legend (main.ts reads it
+    // via profile.layers(), below) -- "that should be on the legend side,
+    // not in the panel". The toggle row above still carries a colour dot
+    // per chip, but that is a control staying legible, not a legend.
     const layers = current.layers.length
       ? current.layers.map((l) => layerBlock(l, c.name)).join("")
       : `<p class="pf-empty">No relationship layer has an edge for ${esc(c.name)} yet. Layers fill in as their sources finish loading.</p>`;
@@ -414,7 +419,6 @@ export function createProfile(deps: ProfileDeps) {
         </div>
       </div>
       ${toggles}
-      ${chart}
       ${chips}
       ${layers}
       <p class="pf-note">${esc(current.note)}</p>
@@ -546,6 +550,18 @@ export function createProfile(deps: ProfileDeps) {
      */
     refresh() {
       if (state) render();
+    },
+    /**
+     * Which layers are ON right now, with their map colour — for the
+     * floating colour key beside the flow/bond/conflict legend (main.ts's
+     * updateKindLegend). null when there is nothing to key (no profile, or
+     * the lite card, which draws no arcs at all).
+     */
+    layers(): { source: string; label: string; color: [number, number, number] | null }[] | null {
+      if (!current || state?.mode !== "full") return null;
+      return current.layers
+        .filter((l) => deps.isLayerOn(l.source))
+        .map((l) => ({ source: l.source, label: l.label, color: SYMBOLS[l.source]?.color ?? null }));
     },
   };
 }

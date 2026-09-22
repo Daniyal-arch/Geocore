@@ -413,6 +413,14 @@ if (mapboxToken) {
       credit: "© Mapbox © OpenStreetMap",
       base: [214, 219, 226],
     },
+    {
+      id: "mapbox-dark",
+      label: "dark (data)",
+      url: mapboxURL("dark-v11"),
+      maximumLevel: 19,
+      credit: "© Mapbox © OpenStreetMap",
+      base: [22, 24, 28],
+    },
   );
 }
 
