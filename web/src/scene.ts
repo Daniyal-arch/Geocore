@@ -1615,30 +1615,54 @@ export function createScene(container: HTMLElement): Scene {
    * FRESH Material every time, never shared — see the note above on why a
    * cached Material gets destroyed out from under a polyline.
    */
-  function addFlowArc(source: string, positions: Cartesian3[], color: Color, into: Polyline[]) {
-    const glow = flowLines.add({
+  // Only the biggest few edges per source get the full glow+flow treatment
+  // — animating every polyline's material every frame is real per-frame
+  // cost, and a hundred marching dashes converging on one country reads as
+  // static anyway once there are that many. profile.ts hands this function
+  // an already-weight-sorted list (biggest first), so "first N" IS "biggest
+  // N" — no re-ranking needed here.
+  const FLOW_ANIMATE_MAX = 10;
+
+  function addFlowArc(source: string, route: Route, positions: Cartesian3[], color: Color, rank: number, into: Polyline[]) {
+    const id = { source, route };
+    if (rank < FLOW_ANIMATE_MAX) {
+      const glow = flowLines.add({
+        positions,
+        width: 9,
+        material: Material.fromType("PolylineGlow", {
+          color: Color.fromAlpha(color, 0.55),
+          glowPower: 0.18,
+        }),
+        id,
+      }) as Polyline;
+      const flow = flowLines.add({
+        positions,
+        width: 3,
+        material: Material.fromType("PolylineDash", {
+          color,
+          gapColor: Color.fromAlpha(color, 0.05),
+          dashLength: 14.0,
+        }),
+        id,
+      }) as Polyline;
+      into.push(glow, flow);
+      // A longer arc's dash should not crawl at the same apparent speed as
+      // a short one, or a hop next door looks frantic next to one across
+      // the planet — scale by the number of dash cycles the path spans.
+      const speed = 0.6 + Math.min(positions.length / ARC_SAMPLES, 3) * 0.15;
+      flowAnimated.push({ line: flow, speed });
+      return;
+    }
+    // Past the animated head: one plain, calm, still-arced line. Same
+    // curve, no glow shader, no per-frame material write — visible and
+    // pickable, not competing for attention with the top edges.
+    const calm = flowLines.add({
       positions,
-      width: 9,
-      material: Material.fromType("PolylineGlow", {
-        color: Color.fromAlpha(color, 0.55),
-        glowPower: 0.18,
-      }),
+      width: 2,
+      material: Material.fromType("Color", { color: Color.fromAlpha(color, 0.65) }),
+      id,
     }) as Polyline;
-    const flow = flowLines.add({
-      positions,
-      width: 3,
-      material: Material.fromType("PolylineDash", {
-        color,
-        gapColor: Color.fromAlpha(color, 0.05),
-        dashLength: 14.0,
-      }),
-    }) as Polyline;
-    into.push(glow, flow);
-    // A longer arc's dash should not crawl at the same apparent speed as a
-    // short one, or a hop next door looks frantic next to one across the
-    // planet — scale by the number of dash cycles the path actually spans.
-    const speed = 0.6 + Math.min(positions.length / ARC_SAMPLES, 3) * 0.15;
-    flowAnimated.push({ line: flow, speed });
+    into.push(calm);
   }
 
   let lastFlowAt = 0;
@@ -1683,6 +1707,7 @@ export function createScene(container: HTMLElement): Scene {
       }
       const useFlowArc = RELATIONSHIP_SOURCES.has(source) && list.length > 0 && list.length <= ARC_TIER_MAX;
       const flowBuilt: Polyline[] = [];
+      let flowRank = 0;
 
       const core: GeometryInstance[] = [];
       const fills: GeometryInstance[] = [];
@@ -1797,7 +1822,7 @@ export function createScene(container: HTMLElement): Scene {
           // guessing which two points are the real endpoints.
           const [[fromLon, fromLat], [toLon, toLat]] = route.segments[0];
           const positions = arcedPositions(fromLon, fromLat, toLon, toLat);
-          addFlowArc(source, positions, color, flowBuilt);
+          addFlowArc(source, route, positions, color, flowRank++, flowBuilt);
           continue;
         }
 

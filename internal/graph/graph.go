@@ -358,6 +358,29 @@ var specs = []spec{
 			return "independent"
 		},
 	},
+	// The four infrastructure layers below are relations too — a country's
+	// energy links and shipping lanes are as much "who is it tied to" as a
+	// trade or aid arc is. They carry from/to like every other layer here;
+	// none needed a band function to be worth a card in the profile, so
+	// none has one — an absent Band is not an error, graph.go's own
+	// LayerProfile leaves it blank and the frontend renders the edge list
+	// with no "before/after" chip.
+	{
+		Source: "gas_pipelines", Label: "Gas pipelines",
+		FromKey: "from", ToKey: "to", Value: "capacity_mcm_per_day", Unit: "million m³/day",
+	},
+	{
+		Source: "grid_interconnectors", Label: "Electricity interconnectors",
+		FromKey: "from", ToKey: "to", Value: "capacity_mw", Unit: "MW",
+	},
+	{
+		Source: "shipping_lanes", Label: "Shipping lanes",
+		FromKey: "from", ToKey: "to", Value: "trade_usd", Unit: "USD",
+	},
+	{
+		Source: "trade_by_mode", Label: "Air trade (US Census)",
+		FromKey: "from", ToKey: "to", Value: "air_value_usd", Unit: "USD",
+	},
 }
 
 // Sources lists the layers a profile draws on, for the frontend to turn on.

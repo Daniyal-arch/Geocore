@@ -144,6 +144,14 @@ function dueSources(): string[] {
  * not catch that across a function boundary; the blank globe does.
  */
 let linkedLayers: Set<string> | null = null;
+/**
+ * Whatever was visible before a profile opened, so closing one restores it
+ * instead of leaving every default-on layer (weather, aircraft, ships,
+ * news) drawn underneath a dozen relationship arcs. A profile REPLACES the
+ * view rather than adding to it -- that is the fix for "everything is on
+ * and I can't tell what country I'm looking at".
+ */
+let preProfileVisible: Set<string> | null = null;
 /** Resolves once the first /feeds load has populated state.sources — see pendingProfile. */
 function whenSourcesReady(): Promise<void> {
   if (state.sources.length) return Promise.resolve();
@@ -1224,6 +1232,11 @@ function clearSelection() {
   pinned = null;
   scene.focusOrbit(null);
   tip.style.display = "none";
+  // A profile is a selection too (see scene.onSelect below), and closing
+  // one is what tears its arcs down and restores whatever was visible
+  // before it opened -- without this, "Clear" (and every other path that
+  // calls clearSelection) hid the panel and left the arcs drawn.
+  profile?.close();
   workspace?.clearInspector();
   renderDesk();
 }
@@ -1858,17 +1871,30 @@ profile = createProfile({
   focus: (lat, lon) => scene.flyTo({ lat, lon, south: lat - 18, north: lat + 18, west: lon - 28, east: lon + 28 }),
   showBoundary: (rings) => scene.setCountryBoundary(rings),
   showLayers(sources) {
-    let changed = false;
-    for (const src of sources) {
-      if (state.sources.includes(src) && !state.visible.has(src)) {
-        state.visible.add(src);
-        changed = true;
-      }
-    }
-    if (changed) customView();
+    // Remembered once, at the FIRST profile open in a chain -- opening a
+    // second country from inside a profile (the partner buttons) must not
+    // overwrite this with the already-narrowed set, or "close" would
+    // restore the wrong thing.
+    if (preProfileVisible === null) preProfileVisible = new Set(state.visible);
+    state.visible = new Set(sources.filter((src) => state.sources.includes(src)));
+    customView();
     workspace?.navigate("explore");
     render();
   },
+  restoreLayers() {
+    if (preProfileVisible) {
+      state.visible = preProfileVisible;
+      preProfileVisible = null;
+      customView();
+      render();
+    }
+  },
+  toggleLayer(source) {
+    if (state.visible.has(source)) state.visible.delete(source);
+    else state.visible.add(source);
+    render();
+  },
+  isLayerOn: (source) => state.visible.has(source),
   redraw: render,
   notify: (message) => workspace!.notify(message),
 });

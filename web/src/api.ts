@@ -275,6 +275,15 @@ export const GRAPH_SOURCES = [
   "fdi_positions",
   "remittance_corridors",
   "un_votes",
+  // Infrastructure relations. gas_pipelines/grid_interconnectors/shipping_lanes
+  // carry real geometry already (Suez-routed lanes, actual cable paths) --
+  // profile.ts narrows them to this country's own edges but scene.ts's
+  // RELATIONSHIP_SOURCES does NOT include them, so their existing rendering
+  // is left alone rather than re-arced.
+  "gas_pipelines",
+  "grid_interconnectors",
+  "shipping_lanes",
+  "trade_by_mode",
 ];
 
 /** Feeds whose objects move — must match TrailSources in the Go store. */

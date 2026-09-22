@@ -26,8 +26,13 @@ export interface ProfileDeps {
   clearInspector(): void;
   /** Fly the camera somewhere. */
   focus(lat: number, lon: number, height: number): void;
-  /** Ensure these layers are turned on and drawn. */
+  /** Replace the visible layer set with these -- a profile isolates the view. */
   showLayers(sources: string[]): void;
+  /** Put back whatever was visible before the profile opened. */
+  restoreLayers(): void;
+  /** Flip one layer on/off without touching any other -- the per-relation toggle chips. */
+  toggleLayer(source: string): void;
+  isLayerOn(source: string): boolean;
   /** Draw (or, with null, clear) the highlighted outline of one country. */
   showBoundary(rings: [number, number][][] | null): void;
   /** Re-run the map filter after profile state changed. */
@@ -121,6 +126,41 @@ export function createProfile(deps: ProfileDeps) {
    * Other layers pass through untouched: a profile narrows the arcs, it does
    * not blank the cables.
    */
+  /**
+   * A COUNTRY'S BIGGEST TIES, NOT EVERY TIE IT HAS.
+   *
+   * Germany alone has 118 inbound trade_partners edges (every other
+   * reporter that happens to name Germany in ITS OWN top-5). Drawing all
+   * of them was the whole "messy, can't tell what country this even is"
+   * complaint -- a starburst of a hundred-plus lines converging on one
+   * point carries no more information than the biggest dozen do, and
+   * reads as noise instead of a picture. Sorted by whichever magnitude
+   * prop the edge actually carries (checked in a fixed priority order,
+   * since every relationship layer names its own), then capped. scene.ts
+   * further splits this capped, pre-sorted list into an animated head and
+   * a calm static tail -- see FLOW_ANIMATE_MAX there.
+   */
+  const MAP_EDGES_PER_LAYER = 30;
+  const WEIGHT_KEYS = [
+    "share_pct",
+    "amount_usd",
+    "tiv_musd",
+    "capacity_mw",
+    "capacity_mcm_per_day",
+    "trade_usd",
+    "air_value_usd",
+    "agreement_pct",
+    "usd_millions",
+  ];
+  function edgeWeight(props: Record<string, unknown> | undefined): number {
+    if (!props) return 0;
+    for (const k of WEIGHT_KEYS) {
+      const v = Number(props[k]);
+      if (Number.isFinite(v) && v > 0) return v;
+    }
+    return 0;
+  }
+
   function filterRoutes<T extends { props?: Record<string, unknown> }>(
     routes: Map<string, T[]>,
     relationshipSources: string[],
@@ -135,18 +175,17 @@ export function createProfile(deps: ProfileDeps) {
         out.set(src, list);
         continue;
       }
-      out.set(
-        src,
-        list.filter((r) => {
-          const from = String(r.props?.from ?? "");
-          const to = String(r.props?.to ?? "");
-          if (from !== iso3 && to !== iso3) return false;
-          const other = from === iso3 ? to : from;
-          if (removed.has(other)) return false;
-          const id = String((r as { id?: string }).id ?? "");
-          return !closed.has(`${src}:${id}`);
-        }),
-      );
+      const kept = list.filter((r) => {
+        const from = String(r.props?.from ?? "");
+        const to = String(r.props?.to ?? "");
+        if (from !== iso3 && to !== iso3) return false;
+        const other = from === iso3 ? to : from;
+        if (removed.has(other)) return false;
+        const id = String((r as { id?: string }).id ?? "");
+        return !closed.has(`${src}:${id}`);
+      });
+      kept.sort((a, b) => edgeWeight(b.props) - edgeWeight(a.props));
+      out.set(src, kept.slice(0, MAP_EDGES_PER_LAYER));
     }
     return out;
   }
@@ -258,6 +297,20 @@ export function createProfile(deps: ProfileDeps) {
           .map((x) => `<button type="button" class="pf-chip" data-restore="${esc(x)}" title="Put ${esc(x)} back">${esc(x)} ${icon("x")}</button>`)
           .join("")}<button type="button" class="text-button" data-restore="*">Reset</button></div>`
       : `<p class="pf-hint">Curious what happens if a partner disappears? Click the ${icon("x")} beside any name below to remove it and see what changes.</p>`;
+    // ONE TOGGLE PER RELATION, so "everything is on" has an out: this is
+    // the direct answer to "options like what relations of that country,
+    // not just everything" -- flip one off here and its arcs/marks vanish
+    // from the map without touching any other layer.
+    const toggles = current.layers.length
+      ? `<div class="pf-toggles">${current.layers
+          .map((l) => {
+            const sym = SYMBOLS[l.source];
+            const on = deps.isLayerOn(l.source);
+            const dot = sym?.color ? `rgb(${sym.color.join(",")})` : "currentColor";
+            return `<button type="button" class="pf-toggle${on ? " on" : ""}" data-toggle-layer="${esc(l.source)}" style="--pf:${dot}" aria-pressed="${on}"><i></i>${esc(l.label)}</button>`;
+          })
+          .join("")}</div>`
+      : "";
     const layers = current.layers.length
       ? current.layers.map((l) => layerBlock(l, c.name)).join("")
       : `<p class="pf-empty">No relationship layer has an edge for ${esc(c.name)} yet. Layers fill in as their sources finish loading.</p>`;
@@ -271,6 +324,7 @@ export function createProfile(deps: ProfileDeps) {
           <button type="button" class="button button-subtle" data-profile-close>${icon("x")}Close profile</button>
         </div>
       </div>
+      ${toggles}
       ${chips}
       ${layers}
       <p class="pf-note">${esc(current.note)}</p>
@@ -318,6 +372,7 @@ export function createProfile(deps: ProfileDeps) {
     loading++;
     deps.clearInspector();
     deps.showBoundary(null);
+    deps.restoreLayers();
     deps.redraw();
   }
 
@@ -336,7 +391,7 @@ export function createProfile(deps: ProfileDeps) {
   // Delegated clicks inside the inspector.
   document.addEventListener("click", (event) => {
     const el = (event.target as Element).closest<HTMLElement>(
-      "[data-profile], [data-exclude], [data-restore], [data-profile-close], [data-profile-fly]",
+      "[data-profile], [data-exclude], [data-restore], [data-profile-close], [data-profile-fly], [data-toggle-layer]",
     );
     if (!el) return;
     if (el.dataset.profile !== undefined && el.dataset.profile !== "") {
@@ -350,6 +405,9 @@ export function createProfile(deps: ProfileDeps) {
       close();
     } else if (el.hasAttribute("data-profile-fly") && current?.country.lat) {
       deps.focus(current.country.lat, current.country.lon, 9_000_000);
+    } else if (el.dataset.toggleLayer) {
+      deps.toggleLayer(el.dataset.toggleLayer);
+      render(); // repaint this one pill's pressed state
     }
   });
 
