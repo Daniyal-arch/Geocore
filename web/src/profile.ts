@@ -215,10 +215,18 @@ export function createProfile(deps: ProfileDeps) {
     return out;
   }
 
-  function edgeRow(e: GraphEdge, side: "out" | "in"): string {
+  /**
+   * A bar reads faster than a number, same reason a chord diagram's ribbon
+   * width tells a trade story faster than a table — see the research this
+   * page's arcs are also built on. share_pct when the layer publishes one
+   * (already 0-100); otherwise the edge's own value against the biggest in
+   * its list, so the bar is always relative to what is actually on screen.
+   */
+  function edgeRow(e: GraphEdge, side: "out" | "in", maxValue: number): string {
     const other = side === "out" ? e.to : e.from;
     const otherISO = side === "out" ? e.to_iso3 : e.from_iso3;
     const share = e.share_pct ? `${e.share_pct.toFixed(1)}%` : "";
+    const barPct = Math.max(0, Math.min(100, e.share_pct ?? (maxValue > 0 ? (e.value / maxValue) * 100 : 0)));
     const after =
       e.removed
         ? `<span class="pf-removed">removed</span>`
@@ -230,6 +238,7 @@ export function createProfile(deps: ProfileDeps) {
       .join(" · ");
     return `<li class="pf-edge${e.removed ? " is-removed" : ""}">
       <button type="button" class="pf-partner" data-profile="${esc(otherISO)}" title="Open ${esc(other)}">${esc(other)}</button>
+      <span class="pf-bar"><i style="width:${barPct.toFixed(1)}%"></i></span>
       <span class="pf-share">${share} ${after}</span>
       <span class="pf-detail">${esc(detail)}</span>
       <button type="button" class="pf-cut" data-exclude="${esc(otherISO)}" aria-label="What if ${esc(other)} is removed" title="Remove ${esc(other)} from every layer">${icon("x")}</button>
@@ -269,11 +278,13 @@ export function createProfile(deps: ProfileDeps) {
     const cov = l.coverage_pct
       ? `<small class="pf-cov">based on the ${l.outbound.length + l.inbound.length} biggest reported — about ${l.coverage_pct.toFixed(0)}% of the true total</small>`
       : "";
+    const maxOut = l.outbound.reduce((m, e) => Math.max(m, e.value ?? 0), 0);
+    const maxIn = l.inbound.reduce((m, e) => Math.max(m, e.value ?? 0), 0);
     const out = l.outbound.length
-      ? `<h4>${esc(countryName)} → others <span>${l.outbound.length}</span></h4><ul class="pf-edges">${l.outbound.slice(0, 12).map((e) => edgeRow(e, "out")).join("")}</ul>`
+      ? `<h4>${esc(countryName)} → others <span>${l.outbound.length}</span></h4><ul class="pf-edges">${l.outbound.slice(0, 12).map((e) => edgeRow(e, "out", maxOut)).join("")}</ul>`
       : "";
     const inn = l.inbound.length
-      ? `<h4>Others → ${esc(countryName)} <span>${l.inbound.length}</span></h4><ul class="pf-edges">${l.inbound.slice(0, 12).map((e) => edgeRow(e, "in")).join("")}</ul>`
+      ? `<h4>Others → ${esc(countryName)} <span>${l.inbound.length}</span></h4><ul class="pf-edges">${l.inbound.slice(0, 12).map((e) => edgeRow(e, "in", maxIn)).join("")}</ul>`
       : "";
     return `<section class="pf-layer" style="--pf:${color}">
       <header><i></i><h3>${esc(l.label)}</h3>${band}</header>

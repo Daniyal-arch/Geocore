@@ -1578,6 +1578,34 @@ export function createScene(container: HTMLElement): Scene {
    *    and solid, no glow, no motion — a line that states something
    *    starkly rather than showing it happening.
    */
+  /**
+   * THE SAME MAGNITUDE THAT DECIDES RANK ALSO DECIDES WIDTH.
+   *
+   * flowmap.gl (deck.gl's own flow-map layer) and UNHCR's own published
+   * data-visualisation guidelines both single this out: width proportional
+   * to the flow's actual size is what lets a reader compare two arcs
+   * without opening the panel. Every arc used to draw at one of three
+   * fixed widths regardless of whether it was $200m or $2m — this fixes
+   * that. Mirrors profile.ts's own edgeWeight (same priority list, so
+   * "biggest" means the same thing in both places), but scene.ts does not
+   * import from profile.ts, so it is a second, small copy rather than a
+   * cross-module dependency for one function.
+   */
+  const WEIGHT_KEYS = [
+    "share_pct", "amount_usd", "tiv_musd", "capacity_mw",
+    "capacity_mcm_per_day", "trade_usd", "air_value_usd",
+    "agreement_pct", "usd_millions",
+  ];
+  function routeWeight(route: Route): number {
+    const props = route.props;
+    if (!props) return 0;
+    for (const k of WEIGHT_KEYS) {
+      const v = Number(props[k]);
+      if (Number.isFinite(v) && v > 0) return v;
+    }
+    return 0;
+  }
+
   type RelationKind = "flow" | "bond" | "conflict";
   const RELATION_KIND: Record<string, RelationKind> = {
     china_projects: "flow",
@@ -1657,20 +1685,25 @@ export function createScene(container: HTMLElement): Scene {
   // N" — no re-ranking needed here.
   const FLOW_ANIMATE_MAX = 10;
 
-  function addFlowArc(source: string, route: Route, positions: Cartesian3[], color: Color, rank: number, into: Polyline[]) {
+  function addFlowArc(source: string, route: Route, positions: Cartesian3[], color: Color, rank: number, weight01: number, into: Polyline[]) {
     const id = { source, route };
     const kind: RelationKind = RELATION_KIND[source] ?? "flow";
+    // 0.4..1.6 — a zero-weight edge (no magnitude prop at all) still reads
+    // as a real line, a maximal one stands out without swallowing its
+    // neighbours. Same idea flowmap.gl and UNHCR's own flow-map guidance
+    // both call for: width proportional to size, not one fixed width for
+    // everything.
+    const scale = 0.4 + weight01 * 1.2;
 
     if (kind === "bond") {
-      // A standing tie, not a flow: thin, static, evenly dashed — present
-      // on the map the way a fact is present, never moving.
+      // A standing tie, not a flow: PolylineArrow is Cesium's own built-in
+      // "which way" material — a static, cheap, unambiguous direction cue
+      // now that this kind carries no motion at all.
       const bond = flowLines.add({
         positions,
-        width: 1.6,
-        material: Material.fromType("PolylineDash", {
+        width: 5 * scale,
+        material: Material.fromType("PolylineArrow", {
           color: Color.fromAlpha(color, 0.85),
-          gapColor: Color.fromAlpha(color, 0.05),
-          dashLength: 10.0,
         }),
         id,
       }) as Polyline;
@@ -1680,11 +1713,13 @@ export function createScene(container: HTMLElement): Scene {
 
     if (kind === "conflict") {
       // An adversarial fact, stated rather than shown happening: bold,
-      // solid, no glow, no motion.
+      // arrow-shaped, no glow, no motion.
       const line = flowLines.add({
         positions,
-        width: 3.5,
-        material: Material.fromType("Color", { color: Color.fromAlpha(color, 0.9) }),
+        width: 5 * scale,
+        material: Material.fromType("PolylineArrow", {
+          color: Color.fromAlpha(color, 0.9),
+        }),
         id,
       }) as Polyline;
       into.push(line);
@@ -1701,7 +1736,7 @@ export function createScene(container: HTMLElement): Scene {
     if (rank < FLOW_ANIMATE_MAX) {
       const glow = flowLines.add({
         positions,
-        width: 9,
+        width: 9 * scale,
         material: Material.fromType("PolylineGlow", {
           color: Color.fromAlpha(color, 0.55),
           glowPower: 0.18,
@@ -1710,7 +1745,7 @@ export function createScene(container: HTMLElement): Scene {
       }) as Polyline;
       const flow = flowLines.add({
         positions,
-        width: 3,
+        width: 3 * scale,
         material: Material.fromType("PolylineDash", {
           color,
           gapColor: Color.fromAlpha(color, 0.05),
@@ -1731,7 +1766,7 @@ export function createScene(container: HTMLElement): Scene {
     // pickable, not competing for attention with the top edges.
     const calm = flowLines.add({
       positions,
-      width: 2,
+      width: 2 * scale,
       material: Material.fromType("Color", { color: Color.fromAlpha(color, 0.65) }),
       id,
     }) as Polyline;
@@ -1781,6 +1816,11 @@ export function createScene(container: HTMLElement): Scene {
       const useFlowArc = RELATIONSHIP_SOURCES.has(source) && list.length > 0 && list.length <= ARC_TIER_MAX;
       const flowBuilt: Polyline[] = [];
       let flowRank = 0;
+      // list is already weight-sorted (profile.ts) when a profile narrowed
+      // it, so its own first element is the max; falls back to scanning
+      // when it is not (an unfiltered relationship layer, still under the
+      // arc-tier cap) so width scaling is correct either way.
+      const flowMaxWeight = useFlowArc ? Math.max(0, ...list.map(routeWeight)) : 0;
 
       const core: GeometryInstance[] = [];
       const fills: GeometryInstance[] = [];
@@ -1895,7 +1935,8 @@ export function createScene(container: HTMLElement): Scene {
           // guessing which two points are the real endpoints.
           const [[fromLon, fromLat], [toLon, toLat]] = route.segments[0];
           const positions = arcedPositions(fromLon, fromLat, toLon, toLat);
-          addFlowArc(source, route, positions, color, flowRank++, flowBuilt);
+          const weight01 = flowMaxWeight > 0 ? routeWeight(route) / flowMaxWeight : 0;
+          addFlowArc(source, route, positions, color, flowRank++, weight01, flowBuilt);
           continue;
         }
 
