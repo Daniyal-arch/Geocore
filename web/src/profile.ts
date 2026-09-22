@@ -305,6 +305,37 @@ export function createProfile(deps: ProfileDeps) {
   }
 
   /**
+   * A quick "what does this country's relationship mix look like" picture
+   * — edge count per layer, biggest first, as bars. This is the chart a
+   * reader actually wants before drilling into any one category: which two
+   * or three relations dominate, at a glance, no scrolling required.
+   */
+  function categoryChart(layers: GraphLayer[], title: string): string {
+    if (!layers.length) return "";
+    const rows = layers
+      .map((l) => ({ l, count: l.outbound.length + l.inbound.length }))
+      .filter((r) => r.count > 0)
+      .sort((a, b) => b.count - a.count);
+    if (!rows.length) return "";
+    const max = rows[0].count;
+    return `<div class="pf-chart">
+      <div class="pf-chart-title">${esc(title)}</div>
+      ${rows
+        .map(({ l, count }) => {
+          const sym = SYMBOLS[l.source];
+          const dot = sym?.color ? `rgb(${sym.color.join(",")})` : "currentColor";
+          const pct = max > 0 ? (count / max) * 100 : 0;
+          return `<div class="pf-chart-row" style="--pf:${dot}">
+            <span class="pf-chart-label">${esc(l.label)}</span>
+            <span class="pf-chart-bar"><i style="width:${pct.toFixed(1)}%"></i></span>
+            <span class="pf-chart-count">${count}</span>
+          </div>`;
+        })
+        .join("")}
+    </div>`;
+  }
+
+  /**
    * The stats-only card: what a country IS, no relationship data drawn on
    * the map. This is the direct answer to "profile shouldn't show arcs by
    * default" — a click or a search lands here unless Connections is on,
@@ -316,6 +347,7 @@ export function createProfile(deps: ProfileDeps) {
     const stats = current
       ? `<p class="pf-stat">${current.edges} relationship${current.edges === 1 ? "" : "s"} tracked across ${current.layers.length} categor${current.layers.length === 1 ? "y" : "ies"}.</p>`
       : `<p class="pf-stat">Loading…</p>`;
+    const chart = current ? categoryChart(current.layers, "Relationships by category") : "";
     deps.inspect(`<div class="pf pf-lite">
       <div class="pf-head">
         <span class="eyebrow">COUNTRY</span>
@@ -327,6 +359,7 @@ export function createProfile(deps: ProfileDeps) {
           <button type="button" class="button button-subtle" data-profile-close>${icon("x")}Close</button>
         </div>
       </div>
+      ${chart}
       <button type="button" class="button button-primary pf-show-connections" data-show-connections>${icon("share")}Show connections on the map</button>
     </div>`);
   }
@@ -362,6 +395,7 @@ export function createProfile(deps: ProfileDeps) {
           })
           .join("")}</div>`
       : "";
+    const chart = categoryChart(current.layers, "By category");
     // What the three line styles on the map mean now lives as a small
     // floating strip on the globe itself (#kind-legend in index.html,
     // toggled by main.ts) rather than repeated inside every profile card --
@@ -380,6 +414,7 @@ export function createProfile(deps: ProfileDeps) {
         </div>
       </div>
       ${toggles}
+      ${chart}
       ${chips}
       ${layers}
       <p class="pf-note">${esc(current.note)}</p>
@@ -503,5 +538,14 @@ export function createProfile(deps: ProfileDeps) {
     state: () => state,
     filterRoutes,
     filterPoints,
+    /**
+     * Re-paint the currently open profile with no state change — for
+     * returning to it after a detour (a click on one of its own arcs shows
+     * that arc's own detail in the same panel slot; "back to profile"
+     * needs to restore this exact view without a refetch).
+     */
+    refresh() {
+      if (state) render();
+    },
   };
 }

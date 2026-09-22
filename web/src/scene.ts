@@ -148,6 +148,49 @@ function withHeight(flat: number[], h: number): number[] {
  */
 const ROUTE_HEIGHT = 600;
 
+/**
+ * The eleven "who sends what to whom" layers a country profile is built
+ * around — arms, trade, aid, alliances and the rest — drawn as rising arcs
+ * rather than the flat line every other Route gets. Exported so main.ts can
+ * tell a relationship arc apart from a cable or a hazard outline when a
+ * click lands on one, without scene.ts having to know what main.ts does
+ * with that answer.
+ */
+export const RELATIONSHIP_SOURCES = new Set([
+  "china_projects",
+  "donor_projects",
+  "arms_transfers",
+  "alliances",
+  "trade_partners",
+  "migrant_stock",
+  "conflict_dyads",
+  "diplomatic_missions",
+  "fdi_positions",
+  "remittance_corridors",
+  "un_votes",
+]);
+
+/**
+ * Which of the three visual/narrative shapes (see the legend) each
+ * relationship layer draws as. Exported alongside RELATIONSHIP_SOURCES so
+ * a detail card built outside scene.ts can carry the same "Flow"/"Bond"/
+ * "Conflict" badge the map's own line style already shows.
+ */
+export type RelationKind = "flow" | "bond" | "conflict";
+export const RELATION_KIND: Record<string, RelationKind> = {
+  china_projects: "flow",
+  donor_projects: "flow",
+  trade_partners: "flow",
+  fdi_positions: "flow",
+  remittance_corridors: "flow",
+  alliances: "bond",
+  diplomatic_missions: "bond",
+  un_votes: "bond",
+  migrant_stock: "bond",
+  arms_transfers: "conflict",
+  conflict_dyads: "conflict",
+};
+
 
 export interface Picked {
   source: string;
@@ -197,6 +240,9 @@ export interface Scene {
   /** Load every country's outline, for the borders basemap layer. */
   setBorders(countries: { iso3: string; rings: number[][][] }[]): void;
   showBorders(on: boolean): void;
+  /** Fade every relationship arc except the one clicked; clearArcHighlight puts them all back. */
+  highlightArc(source: string, routeId: string): void;
+  clearArcHighlight(): void;
   setSpinning(on: boolean): void;
   /** How many markers the current camera distance actually lets through. */
   /**
@@ -329,6 +375,46 @@ export const BASEMAPS: Basemap[] = [
     base: [18, 24, 30],
   },
 ];
+
+/**
+ * Mapbox — the one basemap here that DOES need a key, added only if
+ * VITE_MAPBOX_TOKEN is set (web/.env, gitignored — see web/.env.example).
+ * No key, no entries: BASEMAPS stays exactly the keyless three above and
+ * nothing about the cycle breaks. Mapbox's own public ("pk.") tokens are
+ * MEANT to ship in client code — that is the point of the public/secret
+ * split — so embedding it in the browser bundle is the intended use, not
+ * a leak; a secret ("sk.") token should never go here.
+ *
+ * satellite-streets: the existing satellite view's own coastlines and
+ * cities with none of the labels roads/borders/place names Esri's tiles
+ * lack — the more legible "better basemap" a vector-tile provider gets
+ * over a raster-only one. light: a clean, low-chroma cartographic base
+ * built for data layered on top of it, which is exactly what every arc
+ * and marker on this globe is.
+ */
+const mapboxToken = String(import.meta.env.VITE_MAPBOX_TOKEN ?? "").trim();
+if (mapboxToken) {
+  const mapboxURL = (style: string) =>
+    `https://api.mapbox.com/styles/v1/mapbox/${style}/tiles/256/{z}/{x}/{y}?access_token=${mapboxToken}`;
+  BASEMAPS.push(
+    {
+      id: "mapbox-satellite-streets",
+      label: "satellite + streets",
+      url: mapboxURL("satellite-streets-v12"),
+      maximumLevel: 19,
+      credit: "© Mapbox © OpenStreetMap",
+      base: [10, 22, 38],
+    },
+    {
+      id: "mapbox-light",
+      label: "light (data)",
+      url: mapboxURL("light-v11"),
+      maximumLevel: 19,
+      credit: "© Mapbox © OpenStreetMap",
+      base: [214, 219, 226],
+    },
+  );
+}
 
 /**
  * NOTE THE {z}/{y}/{x} ORDER on the Esri services — row before column, unlike
@@ -1395,11 +1481,26 @@ export function createScene(container: HTMLElement): Scene {
    * this must survive that untouched).
    */
   let boundaryPrimitive: Primitive | null = null;
+  // The fill: "the full country should be highlighted, not just borders" —
+  // a translucent wash under the crisp outline, same two-primitive split
+  // setRoutes already uses for a hazard area (solid outline, translucent
+  // fill, separate Primitives so only one of them is translucent). One
+  // ring is filled independently of the next: a handful of countries have
+  // an enclave (Lesotho inside South Africa) whose ring is not marked as a
+  // hole in the source data, so that ring's own small area over-fills by
+  // exactly the enclave's footprint — accepted here for the same reason
+  // countryboundaries.go gives for shipping outline-only in the first
+  // place, sorting winding order out is not worth it for a highlight.
+  let boundaryFillPrimitive: Primitive | null = null;
 
   function setCountryBoundary(rings: number[][][] | null) {
     if (boundaryPrimitive) {
       scene.primitives.remove(boundaryPrimitive);
       boundaryPrimitive = null;
+    }
+    if (boundaryFillPrimitive) {
+      scene.primitives.remove(boundaryFillPrimitive);
+      boundaryFillPrimitive = null;
     }
     if (!rings || !rings.length) {
       scene.requestRender();
@@ -1407,6 +1508,7 @@ export function createScene(container: HTMLElement): Scene {
     }
     const color = Color.fromCssColorString("#facc15");
     const core: GeometryInstance[] = [];
+    const fills: GeometryInstance[] = [];
     for (const ring of rings) {
       if (ring.length < 2) continue;
       const flat: number[] = [];
@@ -1424,6 +1526,21 @@ export function createScene(container: HTMLElement): Scene {
           attributes: { color: ColorGeometryInstanceAttribute.fromColor(color) },
         }),
       );
+      if (ring.length >= 4) {
+        // PolygonGeometry closes itself; a duplicate final point (the
+        // rings from the API are pre-closed) makes it degenerate.
+        const open = flat.slice(0, -2);
+        fills.push(
+          new GeometryInstance({
+            geometry: new PolygonGeometry({
+              polygonHierarchy: new PolygonHierarchy(Cartesian3.fromDegreesArray(open)),
+              height: ROUTE_HEIGHT - 250, // well under the outline, well under any arc
+              vertexFormat: PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
+            }),
+            attributes: { color: ColorGeometryInstanceAttribute.fromColor(Color.fromAlpha(color, 0.16)) },
+          }),
+        );
+      }
     }
     if (!core.length) return;
     boundaryPrimitive = scene.primitives.add(
@@ -1433,6 +1550,15 @@ export function createScene(container: HTMLElement): Scene {
         asynchronous: true,
       }),
     );
+    if (fills.length) {
+      boundaryFillPrimitive = scene.primitives.add(
+        new Primitive({
+          geometryInstances: fills,
+          appearance: new PerInstanceColorAppearance({ translucent: true, closed: false, flat: true }),
+          asynchronous: true,
+        }),
+      );
+    }
     scene.requestRender();
   }
 
@@ -1613,20 +1739,6 @@ export function createScene(container: HTMLElement): Scene {
    * a profile and its dozen-or-so arcs get the full treatment. No source in
    * this codebase needs to know which situation it is in.
    */
-  const RELATIONSHIP_SOURCES = new Set([
-    "china_projects",
-    "donor_projects",
-    "arms_transfers",
-    "alliances",
-    "trade_partners",
-    "migrant_stock",
-    "conflict_dyads",
-    "diplomatic_missions",
-    "fdi_positions",
-    "remittance_corridors",
-    "un_votes",
-  ]);
-
   /**
    * ELEVEN LAYERS DRAWN THE SAME WAY IS ITS OWN CONFUSION.
    *
@@ -1674,20 +1786,6 @@ export function createScene(container: HTMLElement): Scene {
     return 0;
   }
 
-  type RelationKind = "flow" | "bond" | "conflict";
-  const RELATION_KIND: Record<string, RelationKind> = {
-    china_projects: "flow",
-    donor_projects: "flow",
-    trade_partners: "flow",
-    fdi_positions: "flow",
-    remittance_corridors: "flow",
-    alliances: "bond",
-    diplomatic_missions: "bond",
-    un_votes: "bond",
-    migrant_stock: "bond",
-    arms_transfers: "conflict",
-    conflict_dyads: "conflict",
-  };
   // Above this many arcs for one source, the per-polyline glow+dash
   // materials would cost more draw calls than the view is worth — fall
   // back to the batched flat rendering every other Route uses.
@@ -1698,6 +1796,17 @@ export function createScene(container: HTMLElement): Scene {
   // Every flowing polyline in one flat list, so the animation loop below
   // does not have to walk the by-source map every frame.
   const flowAnimated: { line: Polyline; speed: number }[] = [];
+  /**
+   * Each line's own alpha at creation, so highlightArc can dim every OTHER
+   * arc and later put them back at exactly what they were — a glow line
+   * and a calm line were never the same brightness to begin with, and
+   * "restore" has to mean that, not "set to 1".
+   */
+  const flowLineBaseAlpha = new Map<Polyline, number>();
+  function trackBaseAlpha(line: Polyline) {
+    const a = (line.material?.uniforms?.color as Color | undefined)?.alpha;
+    flowLineBaseAlpha.set(line, typeof a === "number" ? a : 1);
+  }
 
   /**
    * A real height-varying curve between two points, not a flat line.
@@ -1775,6 +1884,7 @@ export function createScene(container: HTMLElement): Scene {
         }),
         id,
       }) as Polyline;
+      trackBaseAlpha(bond);
       into.push(bond);
       return;
     }
@@ -1790,6 +1900,7 @@ export function createScene(container: HTMLElement): Scene {
         }),
         id,
       }) as Polyline;
+      trackBaseAlpha(line);
       into.push(line);
       return;
     }
@@ -1821,6 +1932,8 @@ export function createScene(container: HTMLElement): Scene {
         }),
         id,
       }) as Polyline;
+      trackBaseAlpha(glow);
+      trackBaseAlpha(flow);
       into.push(glow, flow);
       // A longer arc's dash should not crawl at the same apparent speed as
       // a short one, or a hop next door looks frantic next to one across
@@ -1838,7 +1951,40 @@ export function createScene(container: HTMLElement): Scene {
       material: Material.fromType("Color", { color: Color.fromAlpha(color, 0.65) }),
       id,
     }) as Polyline;
+    trackBaseAlpha(calm);
     into.push(calm);
+  }
+
+  /**
+   * Click one arc, and every OTHER arc currently on screen fades back —
+   * "what every arc is clicked it should be highlighted and other should
+   * go [a bit] dim". Iterates the live PolylineCollection rather than a
+   * side index: every flow polyline already carries {source, route} as
+   * its own `id` (set in addFlowArc, above), so there is nothing else to
+   * keep in sync.
+   */
+  function highlightArc(source: string, routeId: string) {
+    for (let i = 0; i < flowLines.length; i++) {
+      const line = flowLines.get(i);
+      const pid = line.id as { source?: string; route?: Route } | undefined;
+      const isTarget = pid?.source === source && pid?.route?.id === routeId;
+      const mat = line.material;
+      const c = mat?.uniforms?.color as Color | undefined;
+      if (!c) continue;
+      const base = flowLineBaseAlpha.get(line) ?? c.alpha;
+      c.alpha = isTarget ? base : base * 0.12;
+    }
+    scene.requestRender();
+  }
+
+  function clearArcHighlight() {
+    for (let i = 0; i < flowLines.length; i++) {
+      const line = flowLines.get(i);
+      const c = line.material?.uniforms?.color as Color | undefined;
+      if (!c) continue;
+      c.alpha = flowLineBaseAlpha.get(line) ?? c.alpha;
+    }
+    scene.requestRender();
   }
 
   let lastFlowAt = 0;
@@ -1876,6 +2022,7 @@ export function createScene(container: HTMLElement): Scene {
       if (oldFlow) {
         for (const line of oldFlow) {
           flowLines.remove(line);
+          flowLineBaseAlpha.delete(line);
           const idx = flowAnimated.findIndex((f) => f.line === line);
           if (idx >= 0) flowAnimated.splice(idx, 1);
         }
@@ -2528,6 +2675,8 @@ export function createScene(container: HTMLElement): Scene {
     setCountryBoundary,
     setBorders,
     showBorders,
+    highlightArc,
+    clearArcHighlight,
     setSpinning(on: boolean) {
       spinning = on;
     },

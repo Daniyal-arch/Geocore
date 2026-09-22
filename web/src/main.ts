@@ -2,7 +2,7 @@ import "./style.css";
 import "./workspace.css";
 import { createWorkspace, PRESETS, type Preset } from "./workspace";
 import { createProfile } from "./profile";
-import { safeURL, ageLabel } from "./ui";
+import { safeURL, ageLabel, icon } from "./ui";
 import { observeMapViewport } from "./viewport";
 
 import {
@@ -46,7 +46,7 @@ import {
   periodsOf,
 } from "./symbols";
 import { billboardFor, blankIcons, hasIcon, ICON_NAMES } from "./billboards";
-import { createScene, type Picked, type MapMode } from "./scene";
+import { createScene, RELATIONSHIP_SOURCES, RELATION_KIND, type Picked, type MapMode } from "./scene";
 import { buildCountryIndex, countryAt } from "./geo";
 import type { OrbitElement } from "./orbits";
 import type { Gauge } from "./api";
@@ -1259,6 +1259,38 @@ function describe(hit: Picked, limit: number): string {
     ${propRows(p.props, limit)}`;
 }
 
+/**
+ * One relationship arc, on its own: "click one arc, highlight it, dim the
+ * rest, show stats on the side for how these two countries relate." Reuses
+ * propRows for the raw record (already correct for every source, no
+ * per-layer guessing needed) but leads with what a reader actually wants
+ * first — which two countries, and which of the three line-styles this is.
+ */
+function describeRelationship(hit: Picked, backToProfile: boolean): string {
+  const r = hit.route!;
+  const fromISO = String(r.props?.from ?? "");
+  const toISO = String(r.props?.to ?? "");
+  const fromName = countryByISO3.get(fromISO)?.name ?? fromISO;
+  const toName = countryByISO3.get(toISO)?.name ?? toISO;
+  const kind = RELATION_KIND[hit.source] ?? "flow";
+  const kindLabel = kind === "flow" ? "Flow" : kind === "bond" ? "Bond" : "Conflict";
+  const backBtn = backToProfile
+    ? `<button type="button" class="button button-subtle" data-back-to-profile>${esc("←")} Back to profile</button>`
+    : "";
+  return `<div class="pf pf-arc">
+    <div class="pf-head">
+      <span class="eyebrow">${esc(symbolFor(hit.source).label)} · ${esc(kindLabel)}</span>
+      <h2>${esc(fromName)} <small>${esc("→")}</small> ${esc(toName)}</h2>
+      <p>${esc(r.label || r.id)}</p>
+      <div class="pf-actions">
+        ${backBtn}
+        <button type="button" class="button button-subtle" data-arc-close>${icon("x")}Close</button>
+      </div>
+    </div>
+    ${propRows(r.props, 25)}
+  </div>`;
+}
+
 function placeTip(x: number, y: number) {
   const bounds = document.getElementById("globe-root")!.getBoundingClientRect();
   tip.style.display = "block";
@@ -1277,6 +1309,7 @@ let pinned: Picked | null = null;
 function clearSelection() {
   pinned = null;
   scene.focusOrbit(null);
+  scene.clearArcHighlight();
   tip.style.display = "none";
   // NOT profile?.close() here. clearSelection() runs on every empty-space
   // click while navigating -- rotating the globe, panning, an incidental
@@ -1291,6 +1324,21 @@ function clearSelection() {
 
 scene.onSelect((hit, _x, _y, ground) => {
   pinned = hit;
+
+  // A relationship arc gets its own detail view instead of replacing
+  // whatever profile is open underneath it -- "click one arc, highlight
+  // it, dim the rest, show stats for how these two countries relate"
+  // without losing the country profile the arc came from.
+  if (hit?.route && RELATIONSHIP_SOURCES.has(hit.source)) {
+    scene.focusOrbit(null);
+    scene.highlightArc(hit.source, hit.route.id);
+    tip.style.display = "none";
+    workspace?.inspect(describeRelationship(hit, !!profile?.active()));
+    renderDesk();
+    return;
+  }
+  scene.clearArcHighlight();
+
   // A profile is a selection too; picking something else replaces it, and
   // the arcs it had narrowed come back.
   if (hit && profile?.active()) profile.close();
@@ -1320,6 +1368,21 @@ scene.onSelect((hit, _x, _y, ground) => {
   }
   tip.style.display = "none";
   workspace?.inspect(describe(hit, 25));
+  renderDesk();
+});
+
+// The two buttons describeRelationship's own card carries — both leave the
+// arc-detail view, one back into the profile it came from, one to nothing.
+document.addEventListener("click", (event) => {
+  const el = (event.target as Element).closest<HTMLElement>("[data-back-to-profile], [data-arc-close]");
+  if (!el) return;
+  scene.clearArcHighlight();
+  if (el.hasAttribute("data-back-to-profile")) {
+    profile?.refresh();
+    updateKindLegend();
+  } else {
+    workspace?.clearInspector();
+  }
   renderDesk();
 });
 

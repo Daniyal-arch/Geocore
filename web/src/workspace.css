@@ -410,6 +410,13 @@ body[data-page=explore] .connection-banner div > span { max-width: 350px; }
 .pf-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .pf-actions .button { font-size: 11px; padding: 5px 9px; }
 .pf-open { margin: 6px 0 4px; font-size: 11px; padding: 5px 9px; }
+.pf-chart { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.pf-chart-title { font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; }
+.pf-chart-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) 24px; align-items: center; gap: 8px; font-size: 11px; padding: 2px 0; }
+.pf-chart-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.pf-chart-bar { display: block; height: 6px; border-radius: 3px; background: #ffffff14; overflow: hidden; }
+.pf-chart-bar i { display: block; height: 100%; border-radius: 3px; background: var(--pf, var(--accent)); }
+.pf-chart-count { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .pf-stat { margin: 4px 0 0; color: var(--ink); font-size: 12px; }
 .pf-show-connections { width: 100%; justify-content: center; margin-top: 4px; }
 .pf-hint { margin: 0; color: var(--muted); font-size: 11px; }
