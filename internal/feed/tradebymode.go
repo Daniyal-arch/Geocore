@@ -78,35 +78,31 @@ import (
 // stated in the same words as this comment so a viewer never has to find
 // this file to learn the caveat.
 //
-// # THE QUERY SHAPE, AND WHAT COULD NOT BE LIVE-VERIFIED
+// # THE QUERY SHAPE — CORRECTED AGAINST A REAL KEY
 //
 // Two request shapes against exports/hs and imports/hs, four calls total:
 //
 //	National total (one row, no country breakdown):
-//	  get=ALL_VAL_YR,AIR_VAL_YR,VES_VAL_YR&COMM_LVL=HS0&time=YYYY-12&key=...
-//	Per-partner breakdown (one row per trading partner):
-//	  get=CTY_CODE,CTY_NAME,AIR_VAL_YR,VES_VAL_YR&COMM_LVL=HS0&time=YYYY-12&key=...
+//	  get=ALL_VAL_YR,AIR_VAL_YR,VES_VAL_YR&time=YYYY-12&key=...
+//	Per-partner breakdown (one row per trading partner, plus aggregate rows):
+//	  get=CTY_CODE,CTY_NAME,AIR_VAL_YR,VES_VAL_YR&time=YYYY-12&key=...
 //
-// `COMM_LVL=HS0` is Census's documented "total across all commodities"
-// aggregation level from its own published API user guides — the
-// variables.json label for COMM_LVL only enumerates HS2/HS4/HS6/HS10 as
-// examples and does not itself spell out HS0, so this specific value is
-// carried over from Census's public guide conventions, not confirmed by the
-// variable catalogue text alone. Likewise, whether CTY_CODE/CTY_NAME
-// appearing in `get=` (breakdown) versus being left out entirely (collapses
-// to one grand-total row) behaves the way this file assumes follows the same
-// "default displayed" convention documented for every other predicate
-// variable in this dataset (DISTRICT, E_COMMODITY, DF all carry the same
-// flag) — but it was NOT possible to issue an actual data query and see a
-// real row: https://api.census.gov/data/timeseries/intltrade/exports/hs
-// answers ANY query, valid or not, with HTTP 200 and an HTML "Missing Key"
-// page when `key` is absent or wrong, before validating anything else about
-// the request. THIS SANDBOX HAS NO CENSUS_API_KEY, so nothing past the
-// variables.json / examples.json / dataset-catalogue (.json) endpoints —
-// all of which ARE keyless and WERE fetched live — could be exercised
-// end-to-end. TestLiveTradeByMode in the test file runs the real query when
-// a key is present and is written to fail loudly if any of the shape
-// assumptions above turn out wrong; see the test's own comment.
+// NO `COMM_LVL` PARAMETER — the first working key found this the hard way.
+// The original draft carried `COMM_LVL=HS0`, following Census's public
+// guide prose for "all commodities" without a real key to test it against.
+// Every one of those queries answers HTTP 204 (no content), for every
+// year tried, and does so silently: no error, just zero rows, which this
+// file's own multi-year fallback then walked through four calendar years
+// before giving up on all of them. `HS0` was never a real COMM_LVL value —
+// variables.json's own label only lists HS2/HS4/HS6/HS10 — and the correct
+// way to get the untabulated total is to OMIT the parameter entirely: the
+// endpoint's default behaviour, confirmed live, is exactly the all-
+// commodities total. Both request shapes above were run against
+// api.census.gov with a real key and confirmed word-for-word: the national
+// query returns exactly one row, the per-partner query returns ~250 rows
+// including Census's own aggregate rows ("EUROPEAN UNION", "PACIFIC RIM
+// COUNTRIES", "TOTAL FOR ALL COUNTRIES") which fail CountryTable.Resolve
+// and are dropped the same way every other aggregate in this package is.
 //
 // The `time` parameter's format ("YYYY-MM") and the fact that `_YR`
 // variables are year-to-date-as-of-that-month (so time=YYYY-12 reads as the
@@ -200,7 +196,7 @@ const (
 	tbmSanityFloorUSD = 100_000_000_000
 
 	tbmProvenance = "US Census Bureau, International Trade API (timeseries/intltrade), exports/hs + " +
-		"imports/hs — AIR_VAL_YR/VES_VAL_YR measures, COMM_LVL=HS0 (all commodities), calendar-year " +
+		"imports/hs — AIR_VAL_YR/VES_VAL_YR measures, all commodities (no COMM_LVL param), calendar-year " +
 		"cumulative (YYYY-12 year-to-date fields). US-reported trade only; air_share_pct excludes " +
 		"rail/truck/pipeline/other modes."
 )
@@ -505,9 +501,8 @@ func (t *TradeByMode) tryYear(ctx context.Context, year int) (*tbmRecord, error)
 	ts := fmt.Sprintf("%d-12", year)
 
 	expTotal, err := t.censusRows(ctx, censusExportsURL, map[string]string{
-		"get":      "ALL_VAL_YR,AIR_VAL_YR,VES_VAL_YR",
-		"COMM_LVL": "HS0",
-		"time":     ts,
+		"get":  "ALL_VAL_YR,AIR_VAL_YR,VES_VAL_YR",
+		"time": ts,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("export totals %d: %w", year, err)
@@ -517,9 +512,8 @@ func (t *TradeByMode) tryYear(ctx context.Context, year int) (*tbmRecord, error)
 	}
 
 	impTotal, err := t.censusRows(ctx, censusImportsURL, map[string]string{
-		"get":      "GEN_VAL_YR,AIR_VAL_YR,VES_VAL_YR",
-		"COMM_LVL": "HS0",
-		"time":     ts,
+		"get":  "GEN_VAL_YR,AIR_VAL_YR,VES_VAL_YR",
+		"time": ts,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("import totals %d: %w", year, err)
@@ -543,17 +537,15 @@ func (t *TradeByMode) tryYear(ctx context.Context, year int) (*tbmRecord, error)
 	}
 
 	expRows, err := t.censusRows(ctx, censusExportsURL, map[string]string{
-		"get":      "CTY_CODE,CTY_NAME,AIR_VAL_YR,VES_VAL_YR",
-		"COMM_LVL": "HS0",
-		"time":     ts,
+		"get":  "CTY_CODE,CTY_NAME,AIR_VAL_YR,VES_VAL_YR",
+		"time": ts,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("export partner breakdown %d: %w", year, err)
 	}
 	impRows, err := t.censusRows(ctx, censusImportsURL, map[string]string{
-		"get":      "CTY_CODE,CTY_NAME,AIR_VAL_YR,VES_VAL_YR",
-		"COMM_LVL": "HS0",
-		"time":     ts,
+		"get":  "CTY_CODE,CTY_NAME,AIR_VAL_YR,VES_VAL_YR",
+		"time": ts,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("import partner breakdown %d: %w", year, err)
