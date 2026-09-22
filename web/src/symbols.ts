@@ -618,6 +618,17 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [8, 145, 178],
     label: "Shipping lanes (real routing)",
   },
+  grid_interconnectors: {
+    group: "infrastructure",
+    // Real cable geometry, not a chord — many DC links are literal
+    // undersea/underground HVDC cables (NordLink, IFA1, BritNed...).
+    // Fuchsia, distinct from the yellows/blues already in this group.
+    categoryProp: "kind",
+    icon: "zap",
+    size: 18,
+    color: [217, 70, 239],
+    label: "Electricity interconnectors (PyPSA-Eur)",
+  },
   ucdp_conflict: {
     group: "conflict",
     categoryProp: "violence",
@@ -2320,6 +2331,9 @@ export function rangeFor(source: string, p: Point): number {
 
     case "trade_by_mode":
       return RANGE.ALWAYS;
+
+    case "grid_interconnectors":
+      return p.props?.kind === "DC" ? RANGE.ALWAYS : RANGE.REGIONAL;
 
     case "chokepoints": {
       const band = String(p.props?.traffic_band ?? "");
