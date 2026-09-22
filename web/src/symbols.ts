@@ -1094,6 +1094,17 @@ export const SYMBOLS: Record<string, Symbol> = {
     color: [125, 211, 252],
     label: "Submarine cables",
   },
+  road_corridors: {
+    group: "infrastructure",
+    // Only two categories, but that is the whole legend: which of two
+    // multilateral treaty networks a route belongs to (UN ESCAP's Asian
+    // Highway vs UNECE's European E-road), not a colour band on one thing.
+    categoryProp: "network",
+    icon: "route",
+    size: 18,
+    color: [234, 88, 12],
+    label: "International trade highways (AH / E-road)",
+  },
   power_plants: {
     group: "infrastructure",
     categoryProp: "fuel",
@@ -2034,6 +2045,12 @@ export function rangeFor(source: string, p: Point): number {
       // Standing infrastructure: context once you are looking somewhere, never
       // a headline.
       return RANGE.LOCAL;
+
+    case "road_corridors":
+      // Long, low-count, international routes — relevant the moment a
+      // region is in view, unlike a single airport or cable landing, but
+      // never the from-orbit headline a quake or a storm is.
+      return RANGE.REGIONAL;
 
     case "satellites": {
       /**

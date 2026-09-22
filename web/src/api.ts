@@ -254,6 +254,7 @@ export const ROUTE_SOURCES = [
   "un_votes",
   "trade_by_mode",
   "shipping_lanes",
+  "road_corridors",
 ];
 
 /**
