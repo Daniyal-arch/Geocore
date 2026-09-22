@@ -819,6 +819,15 @@ export function createScene(container: HTMLElement): Scene {
       const on = visible.has(source);
       for (const prim of routePrims) prim.show = on;
     }
+    // Relationship arcs are a SEPARATE PolylineCollection from routePrimitives
+    // (see the WHY NOT PolylineCollection note on flat cables) and were never
+    // wired into this same visibility pass -- built once, they stayed drawn
+    // no matter what state.visible said afterwards, which is why turning
+    // Connections off or closing a profile left arcs stuck on the globe.
+    for (const [source, lines] of flowLinesBySource) {
+      const on = visible.has(source);
+      for (const line of lines) line.show = on;
+    }
 
     for (const [source, points] of data) {
       // Satellites are drawn by setOrbits from orbital elements, not from

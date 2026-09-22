@@ -347,6 +347,31 @@ body[data-page=explore] .map-workspace { border: 0; border-radius: 0; min-height
 body[data-page=explore] .map-heading { display: none; }
 body[data-page=explore] #globe-root, body[data-page=explore] #vignette { inset: 0 var(--map-right, 0px) 0 var(--map-left, 0px); }
 body[data-page=explore] .map-toolbar { top: 17px; left: 20px; right: auto; gap: 8px; }
+/*
+ * The global header added nothing on this page but its own height -- no
+ * page title worth repeating over a full-bleed globe, no clock anyone
+ * asked for. Collapsed to zero (not display:none, which would also hide
+ * its children) so #main-content's flex:1 claims the reclaimed height for
+ * the globe, while search and Save view -- the two things in it actually
+ * worth keeping -- get fixed-positioned into their own row under the map
+ * toolbar instead of vanishing with the rest of the bar.
+ *
+ * DESKTOP ONLY (min-width 761px): below that, #app-sidebar's own icon
+ * rail hides itself (see the 760px breakpoint below) and #nav-toggle
+ * becomes the only way to open navigation -- it has to stay exactly
+ * where the ordinary header already puts it, not be folded into this.
+ */
+@media (min-width: 761px) {
+  body[data-page=explore] #hud { height: 0; min-height: 0; flex: 0 0 0; padding: 0; border: 0; overflow: visible; pointer-events: none; }
+  body[data-page=explore] #nav-toggle, body[data-page=explore] .breadcrumb, body[data-page=explore] #utc-clock { display: none; }
+  body[data-page=explore] .searchwrap, body[data-page=explore] #save-view { position: fixed; top: 64px; z-index: 40; pointer-events: auto; margin: 0; }
+  body[data-page=explore] .searchwrap { left: 20px; width: 280px; }
+  body[data-page=explore] #save-view { left: 308px; background: #101a27de; border: 1px solid #344151; box-shadow: 0 2px 8px #0002; }
+}
+@media (min-width: 761px) and (max-width: 900px) {
+  body[data-page=explore] .searchwrap { width: min(260px, calc(100vw - 40px)); }
+  body[data-page=explore] #save-view span:last-child { display: none; }
+}
 body[data-page=explore] #deskbtn { display: inline-flex; position: absolute; right: 20px; top: 17px; z-index: 14; margin: 0; }
 body[data-page=explore] .map-button, body[data-page=explore] #map-preset { min-height: 34px; background: #101a27de; border-color: #344151; box-shadow: 0 2px 8px #0002; }
 body[data-page=explore] #map-preset { max-width: 190px; font-size: 10px; }
