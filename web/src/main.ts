@@ -1284,12 +1284,15 @@ function describe(hit: Picked, limit: number): string {
 
 /**
  * One relationship arc, on its own: "click one arc, highlight it, dim the
- * rest, show stats on the side for how these two countries relate." Reuses
- * propRows for the raw record (already correct for every source, no
- * per-layer guessing needed) but leads with what a reader actually wants
- * first — which two countries, and which of the three line-styles this is.
+ * rest, show stats for how these two countries relate — without replacing
+ * the profile card, in a small strip attached to it." Sits above
+ * #inspector-body inside the SAME panel rather than taking it over, so
+ * the country profile underneath (if one is open) is never touched — no
+ * "back to profile" needed, because the profile was never gone. Compact
+ * on purpose: a handful of the record's own fields (propRows, small
+ * limit), not the full dump describe() gives a click on anything else.
  */
-function describeRelationship(hit: Picked, backToProfile: boolean): string {
+function describeArcStrip(hit: Picked): string {
   const r = hit.route!;
   const fromISO = String(r.props?.from ?? "");
   const toISO = String(r.props?.to ?? "");
@@ -1297,21 +1300,32 @@ function describeRelationship(hit: Picked, backToProfile: boolean): string {
   const toName = countryByISO3.get(toISO)?.name ?? toISO;
   const kind = RELATION_KIND[hit.source] ?? "flow";
   const kindLabel = kind === "flow" ? "Flow" : kind === "bond" ? "Bond" : "Conflict";
-  const backBtn = backToProfile
-    ? `<button type="button" class="button button-subtle" data-back-to-profile>${esc("←")} Back to profile</button>`
-    : "";
-  return `<div class="pf pf-arc">
-    <div class="pf-head">
+  return `
+    <div class="arc-strip-head">
       <span class="eyebrow">${esc(symbolFor(hit.source).label)} · ${esc(kindLabel)}</span>
-      <h2>${esc(fromName)} <small>${esc("→")}</small> ${esc(toName)}</h2>
-      <p>${esc(r.label || r.id)}</p>
-      <div class="pf-actions">
-        ${backBtn}
-        <button type="button" class="button button-subtle" data-arc-close>${icon("x")}Close</button>
-      </div>
+      <button type="button" class="icon-button" data-arc-close aria-label="Close">${icon("x")}</button>
     </div>
-    ${propRows(r.props, 25)}
-  </div>`;
+    <h3>${esc(fromName)} <small>${esc("→")}</small> ${esc(toName)}</h3>
+    ${propRows(r.props, 4)}`;
+}
+
+function showArcStrip(hit: Picked) {
+  const strip = document.getElementById("arc-strip")!;
+  strip.innerHTML = describeArcStrip(hit);
+  strip.hidden = false;
+  const inspector = document.getElementById("inspector") as HTMLElement;
+  // A profile fills #inspector-body already; an arc clicked with no
+  // profile open needs SOMETHING there, so it gets the generic record
+  // describe() gives anything else. Either way #inspector-body itself is
+  // left untouched when a profile owns it -- the strip is additive.
+  if (!profile?.active()) workspace?.inspect(describe(hit, 25));
+  else inspector.hidden = false;
+  renderDesk();
+}
+
+function hideArcStrip() {
+  document.getElementById("arc-strip")!.hidden = true;
+  scene.clearArcHighlight();
 }
 
 function placeTip(x: number, y: number) {
@@ -1332,7 +1346,7 @@ let pinned: Picked | null = null;
 function clearSelection() {
   pinned = null;
   scene.focusOrbit(null);
-  scene.clearArcHighlight();
+  hideArcStrip();
   tip.style.display = "none";
   // NOT profile?.close() here. clearSelection() runs on every empty-space
   // click while navigating -- rotating the globe, panning, an incidental
@@ -1348,19 +1362,19 @@ function clearSelection() {
 scene.onSelect((hit, _x, _y, ground) => {
   pinned = hit;
 
-  // A relationship arc gets its own detail view instead of replacing
-  // whatever profile is open underneath it -- "click one arc, highlight
-  // it, dim the rest, show stats for how these two countries relate"
-  // without losing the country profile the arc came from.
+  // A relationship arc gets a small strip attached to the panel instead
+  // of replacing whatever profile is open underneath it -- "click one
+  // arc, highlight it, dim the rest, show stats for how these two
+  // countries relate" without ever hiding the country profile the arc
+  // came from; both stay visible together.
   if (hit?.route && RELATIONSHIP_SOURCES.has(hit.source)) {
     scene.focusOrbit(null);
     scene.highlightArc(hit.source, hit.route.id);
     tip.style.display = "none";
-    workspace?.inspect(describeRelationship(hit, !!profile?.active()));
-    renderDesk();
+    showArcStrip(hit);
     return;
   }
-  scene.clearArcHighlight();
+  hideArcStrip();
 
   // A profile is a selection too; picking something else replaces it, and
   // the arcs it had narrowed come back.
@@ -1394,18 +1408,14 @@ scene.onSelect((hit, _x, _y, ground) => {
   renderDesk();
 });
 
-// The two buttons describeRelationship's own card carries — both leave the
-// arc-detail view, one back into the profile it came from, one to nothing.
+// The arc strip's own close button. If a profile owns the panel it stays
+// exactly as it was -- the strip was only ever attached on top of it, never
+// in place of it -- otherwise there is nothing else left to show.
 document.addEventListener("click", (event) => {
-  const el = (event.target as Element).closest<HTMLElement>("[data-back-to-profile], [data-arc-close]");
+  const el = (event.target as Element).closest<HTMLElement>("[data-arc-close]");
   if (!el) return;
-  scene.clearArcHighlight();
-  if (el.hasAttribute("data-back-to-profile")) {
-    profile?.refresh();
-    updateKindLegend();
-  } else {
-    workspace?.clearInspector();
-  }
+  hideArcStrip();
+  if (!profile?.active()) workspace?.clearInspector();
   renderDesk();
 });
 

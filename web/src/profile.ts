@@ -538,15 +538,6 @@ export function createProfile(deps: ProfileDeps) {
     filterRoutes,
     filterPoints,
     /**
-     * Re-paint the currently open profile with no state change — for
-     * returning to it after a detour (a click on one of its own arcs shows
-     * that arc's own detail in the same panel slot; "back to profile"
-     * needs to restore this exact view without a refetch).
-     */
-    refresh() {
-      if (state) render();
-    },
-    /**
      * Which layers are ON right now, with their map colour — for the
      * floating colour key beside the flow/bond/conflict legend (main.ts's
      * updateKindLegend). null when there is nothing to key (no profile, or
