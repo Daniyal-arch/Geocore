@@ -1282,49 +1282,89 @@ function describe(hit: Picked, limit: number): string {
     ${propRows(p.props, limit)}`;
 }
 
+/** ISO 3166-1 alpha-2 -> the flag emoji, via the Unicode Regional Indicator
+ * trick (each letter A-Z maps to its own Regional Indicator Symbol; two of
+ * them next to each other render as that country's flag in every browser
+ * this app targets). No image assets, no network request. */
+function flagEmoji(iso2: string | undefined): string {
+  if (!iso2 || iso2.length !== 2) return "🏳️";
+  return String.fromCodePoint(...[...iso2.toUpperCase()].map((c) => 127397 + c.charCodeAt(0)));
+}
+
+const compactNum = (n: number) =>
+  Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(n);
+
 /**
- * One relationship arc, on its own: "click one arc, highlight it, dim the
- * rest, show stats for how these two countries relate — without replacing
- * the profile card, in a small strip attached to it." Sits above
- * #inspector-body inside the SAME panel rather than taking it over, so
- * the country profile underneath (if one is open) is never touched — no
- * "back to profile" needed, because the profile was never gone. Compact
- * on purpose: a handful of the record's own fields (propRows, small
- * limit), not the full dump describe() gives a click on anything else.
+ * The one number an arc card leads with, checked in priority order since
+ * every relationship layer names its magnitude field differently (mirrors
+ * the same priority list profile.ts's edgeWeight and scene.ts's
+ * routeWeight use, so "the big number" means the same edge everywhere).
  */
-function describeArcStrip(hit: Picked): string {
+const ARC_STAT_FIELDS: [string, string, (v: number) => string][] = [
+  ["share_pct", "share of total", (v) => `${v.toFixed(1)}%`],
+  ["amount_usd", "amount", (v) => `$${compactNum(v)}`],
+  ["trade_usd", "trade value", (v) => `$${compactNum(v)}`],
+  ["air_value_usd", "air trade value", (v) => `$${compactNum(v)}`],
+  ["usd_millions", "amount", (v) => `$${compactNum(v * 1e6)}`],
+  ["tiv_musd", "arms transfer value (TIV)", (v) => `$${compactNum(v * 1e6)}`],
+  ["capacity_mw", "grid capacity", (v) => `${compactNum(v)} MW`],
+  ["capacity_mcm_per_day", "pipeline capacity", (v) => `${compactNum(v)} m³/day`],
+  ["agreement_pct", "voting alignment", (v) => `${v.toFixed(1)}%`],
+];
+function arcStat(props: Record<string, unknown> | undefined): { value: string; label: string } | null {
+  if (!props) return null;
+  for (const [key, label, fmt] of ARC_STAT_FIELDS) {
+    const v = Number(props[key]);
+    if (Number.isFinite(v) && v > 0) return { value: fmt(v), label };
+  }
+  return null;
+}
+
+/**
+ * One relationship arc, on its own: "a small card beside the profile
+ * panel, not on top of it" -- #arc-card is an independent floating box
+ * (index.html), never touches #inspector at all. Flags and a connector
+ * styled the same as the map's own flow/bond/conflict line (.kl-flow etc,
+ * reused from the legend) so the card reads at a glance rather than as a
+ * table of fields.
+ */
+function describeArcCard(hit: Picked): string {
   const r = hit.route!;
   const fromISO = String(r.props?.from ?? "");
   const toISO = String(r.props?.to ?? "");
-  const fromName = countryByISO3.get(fromISO)?.name ?? fromISO;
-  const toName = countryByISO3.get(toISO)?.name ?? toISO;
+  const fromC = countryByISO3.get(fromISO);
+  const toC = countryByISO3.get(toISO);
+  const fromName = fromC?.name ?? fromISO;
+  const toName = toC?.name ?? toISO;
   const kind = RELATION_KIND[hit.source] ?? "flow";
   const kindLabel = kind === "flow" ? "Flow" : kind === "bond" ? "Bond" : "Conflict";
+  const stat = arcStat(r.props);
+  const statBlock = stat
+    ? `<div class="arc-stat"><b>${esc(stat.value)}</b><small>${esc(stat.label)}</small></div>`
+    : "";
   return `
-    <div class="arc-strip-head">
+    <div class="arc-card-head">
       <span class="eyebrow">${esc(symbolFor(hit.source).label)} · ${esc(kindLabel)}</span>
       <button type="button" class="icon-button" data-arc-close aria-label="Close">${icon("x")}</button>
     </div>
-    <h3>${esc(fromName)} <small>${esc("→")}</small> ${esc(toName)}</h3>
+    <div class="arc-flags">
+      <span title="${esc(fromName)}">${flagEmoji(fromC?.iso2)}</span>
+      <span class="arc-connector kl-${kind}"></span>
+      <span title="${esc(toName)}">${flagEmoji(toC?.iso2)}</span>
+    </div>
+    <div class="arc-names"><span>${esc(fromName)}</span>${icon("arrow-right")}<span>${esc(toName)}</span></div>
+    ${statBlock}
     ${propRows(r.props, 4)}`;
 }
 
-function showArcStrip(hit: Picked) {
-  const strip = document.getElementById("arc-strip")!;
-  strip.innerHTML = describeArcStrip(hit);
-  strip.hidden = false;
-  const inspector = document.getElementById("inspector") as HTMLElement;
-  // A profile fills #inspector-body already; an arc clicked with no
-  // profile open needs SOMETHING there, so it gets the generic record
-  // describe() gives anything else. Either way #inspector-body itself is
-  // left untouched when a profile owns it -- the strip is additive.
-  if (!profile?.active()) workspace?.inspect(describe(hit, 25));
-  else inspector.hidden = false;
-  renderDesk();
+function showArcCard(hit: Picked) {
+  const card = document.getElementById("arc-card")!;
+  card.innerHTML = describeArcCard(hit);
+  card.hidden = false;
 }
 
-function hideArcStrip() {
-  document.getElementById("arc-strip")!.hidden = true;
+function hideArcCard() {
+  document.getElementById("arc-card")!.hidden = true;
   scene.clearArcHighlight();
 }
 
@@ -1346,7 +1386,7 @@ let pinned: Picked | null = null;
 function clearSelection() {
   pinned = null;
   scene.focusOrbit(null);
-  hideArcStrip();
+  hideArcCard();
   tip.style.display = "none";
   // NOT profile?.close() here. clearSelection() runs on every empty-space
   // click while navigating -- rotating the globe, panning, an incidental
@@ -1362,19 +1402,18 @@ function clearSelection() {
 scene.onSelect((hit, _x, _y, ground) => {
   pinned = hit;
 
-  // A relationship arc gets a small strip attached to the panel instead
-  // of replacing whatever profile is open underneath it -- "click one
-  // arc, highlight it, dim the rest, show stats for how these two
-  // countries relate" without ever hiding the country profile the arc
-  // came from; both stay visible together.
+  // A relationship arc gets its own small card beside the profile panel
+  // instead of replacing it -- "click one arc, highlight it, dim the
+  // rest, show stats for how these two countries relate" without ever
+  // hiding the country profile the arc came from; both stay visible.
   if (hit?.route && RELATIONSHIP_SOURCES.has(hit.source)) {
     scene.focusOrbit(null);
     scene.highlightArc(hit.source, hit.route.id);
     tip.style.display = "none";
-    showArcStrip(hit);
+    showArcCard(hit);
     return;
   }
-  hideArcStrip();
+  hideArcCard();
 
   // A profile is a selection too; picking something else replaces it, and
   // the arcs it had narrowed come back.
@@ -1408,15 +1447,12 @@ scene.onSelect((hit, _x, _y, ground) => {
   renderDesk();
 });
 
-// The arc strip's own close button. If a profile owns the panel it stays
-// exactly as it was -- the strip was only ever attached on top of it, never
-// in place of it -- otherwise there is nothing else left to show.
+// The arc card's own close button. It never touched #inspector, so
+// closing it never does either -- an open profile is untouched.
 document.addEventListener("click", (event) => {
   const el = (event.target as Element).closest<HTMLElement>("[data-arc-close]");
   if (!el) return;
-  hideArcStrip();
-  if (!profile?.active()) workspace?.clearInspector();
-  renderDesk();
+  hideArcCard();
 });
 
 /**
