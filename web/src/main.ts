@@ -1282,13 +1282,18 @@ function describe(hit: Picked, limit: number): string {
     ${propRows(p.props, limit)}`;
 }
 
-/** ISO 3166-1 alpha-2 -> the flag emoji, via the Unicode Regional Indicator
- * trick (each letter A-Z maps to its own Regional Indicator Symbol; two of
- * them next to each other render as that country's flag in every browser
- * this app targets). No image assets, no network request. */
-function flagEmoji(iso2: string | undefined): string {
-  if (!iso2 || iso2.length !== 2) return "🏳️";
-  return String.fromCodePoint(...[...iso2.toUpperCase()].map((c) => 127397 + c.charCodeAt(0)));
+/**
+ * ISO 3166-1 alpha-2 -> a flag <img>. The Unicode Regional Indicator trick
+ * (two letter-codepoints rendering as a flag) does not work on Windows —
+ * no system font ships the glyph there, so it falls back to showing the
+ * two letters side by side, which is exactly the "no flags, just GL DK
+ * text" report. flagcdn.com serves a small SVG per ISO2 code, keyless,
+ * and renders identically everywhere.
+ */
+function flagImg(iso2: string | undefined, name: string): string {
+  if (!iso2 || iso2.length !== 2) return `<span class="arc-flag arc-flag-blank" title="${esc(name)}"></span>`;
+  const code = iso2.toLowerCase();
+  return `<img class="arc-flag" src="https://flagcdn.com/${code}.svg" alt="" title="${esc(name)}" loading="lazy">`;
 }
 
 const compactNum = (n: number) =>
@@ -1323,12 +1328,20 @@ function arcStat(props: Record<string, unknown> | undefined): { value: string; l
 /**
  * One relationship arc, on its own: "a small card beside the profile
  * panel, not on top of it" -- #arc-card is an independent floating box
- * (index.html), never touches #inspector at all. Flags and a connector
- * styled the same as the map's own flow/bond/conflict line (.kl-flow etc,
- * reused from the legend) so the card reads at a glance rather than as a
- * table of fields.
+ * (index.html), never touches #inspector at all, and deliberately stays
+ * under half its width: two flags, a connector styled the same as the
+ * map's own flow/bond/conflict line (.kl-flow etc, reused from the
+ * legend), and the one number worth leading with. That is the collapsed
+ * view -- small on purpose, so it costs little of the globe by default.
+ * A click on the card (not its close button) expands it in place to add
+ * the full names and the record's own fields, and a second click
+ * collapses it back; arcExpanded/arcHit hold that across the toggle since
+ * the card is rebuilt from scratch each time, not just shown/hidden.
  */
-function describeArcCard(hit: Picked): string {
+let arcHit: Picked | null = null;
+let arcExpanded = false;
+
+function describeArcCard(hit: Picked, expanded: boolean): string {
   const r = hit.route!;
   const fromISO = String(r.props?.from ?? "");
   const toISO = String(r.props?.to ?? "");
@@ -1337,36 +1350,57 @@ function describeArcCard(hit: Picked): string {
   const fromName = fromC?.name ?? fromISO;
   const toName = toC?.name ?? toISO;
   const kind = RELATION_KIND[hit.source] ?? "flow";
-  const kindLabel = kind === "flow" ? "Flow" : kind === "bond" ? "Bond" : "Conflict";
   const stat = arcStat(r.props);
   const statBlock = stat
     ? `<div class="arc-stat"><b>${esc(stat.value)}</b><small>${esc(stat.label)}</small></div>`
     : "";
+  const more = expanded
+    ? `<div class="arc-names"><span>${esc(fromName)}</span>${icon("arrow-right")}<span>${esc(toName)}</span></div>
+       ${propRows(r.props, 10)}`
+    : "";
   return `
     <div class="arc-card-head">
-      <span class="eyebrow">${esc(symbolFor(hit.source).label)} · ${esc(kindLabel)}</span>
+      <span class="eyebrow" title="${esc(symbolFor(hit.source).label)}">${esc(symbolFor(hit.source).label)}</span>
       <button type="button" class="icon-button" data-arc-close aria-label="Close">${icon("x")}</button>
     </div>
     <div class="arc-flags">
-      <span title="${esc(fromName)}">${flagEmoji(fromC?.iso2)}</span>
+      ${flagImg(fromC?.iso2, fromName)}
       <span class="arc-connector kl-${kind}"></span>
-      <span title="${esc(toName)}">${flagEmoji(toC?.iso2)}</span>
+      ${flagImg(toC?.iso2, toName)}
     </div>
-    <div class="arc-names"><span>${esc(fromName)}</span>${icon("arrow-right")}<span>${esc(toName)}</span></div>
+    <div class="arc-codes"><span>${esc(fromC?.iso2?.toUpperCase() ?? fromISO)}</span><span>${esc(toC?.iso2?.toUpperCase() ?? toISO)}</span></div>
     ${statBlock}
-    ${propRows(r.props, 4)}`;
+    ${more}
+    <div class="arc-more">${expanded ? "Less ▴" : "More ▾"}</div>`;
+}
+
+function renderArcCard() {
+  if (!arcHit) return;
+  const card = document.getElementById("arc-card")!;
+  card.innerHTML = describeArcCard(arcHit, arcExpanded);
+  card.classList.toggle("is-expanded", arcExpanded);
 }
 
 function showArcCard(hit: Picked) {
-  const card = document.getElementById("arc-card")!;
-  card.innerHTML = describeArcCard(hit);
-  card.hidden = false;
+  arcHit = hit;
+  arcExpanded = false;
+  document.getElementById("arc-card")!.hidden = false;
+  renderArcCard();
 }
 
 function hideArcCard() {
+  arcHit = null;
   document.getElementById("arc-card")!.hidden = true;
   scene.clearArcHighlight();
 }
+
+// The card's own body toggles expanded/collapsed; its close button (its
+// own listener, elsewhere) is what actually dismisses it.
+document.getElementById("arc-card")!.addEventListener("click", (event) => {
+  if ((event.target as HTMLElement).closest("[data-arc-close]")) return;
+  arcExpanded = !arcExpanded;
+  renderArcCard();
+});
 
 function placeTip(x: number, y: number) {
   const bounds = document.getElementById("globe-root")!.getBoundingClientRect();
