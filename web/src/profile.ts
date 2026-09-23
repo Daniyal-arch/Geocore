@@ -174,7 +174,13 @@ export function createProfile(deps: ProfileDeps) {
     routes: Map<string, T[]>,
     relationshipSources: string[],
   ): Map<string, T[]> {
-    if (!state) return routes;
+    // A lite profile draws no arcs -- full stop. Without this check, a
+    // relationship source that happened to already be visible (a prior
+    // full profile's leftover state.visible, or one turned on directly
+    // from the Layers panel) still got narrowed to whichever country a
+    // lite click landed on and drawn, which is exactly "Connections is
+    // off and arcs still appear when I click".
+    if (!state || state.mode !== "full") return routes;
     const iso3 = state.iso3;
     const removed = new Set(current?.excluded ?? []);
     const closed = new Set(current?.closed ?? []);
@@ -204,7 +210,7 @@ export function createProfile(deps: ProfileDeps) {
     data: Map<string, T[]>,
     relationshipSources: string[],
   ): Map<string, T[]> {
-    if (!state) return data;
+    if (!state || state.mode !== "full") return data;
     const keep = partners();
     for (const x of current?.excluded ?? []) keep.delete(x);
     const out = new Map<string, T[]>();
@@ -428,6 +434,13 @@ export function createProfile(deps: ProfileDeps) {
   function open(iso3: string, relationshipSources: string[], full: boolean, fly: boolean) {
     const code = iso3.toUpperCase();
     if (state?.iso3 === code) return;
+    // A full profile isolated the view to its relationship sources; going
+    // straight from that into a lite one (a different country, or the
+    // same trigger with Connections now off) must put that isolation back
+    // first, or the old country's narrowed sources stay "on" in
+    // state.visible with nothing left narrowing them to anyone in
+    // particular -- every edge on those sources, for every country.
+    const wasFull = state?.mode === "full";
     state = { iso3: code, exclude: [], close: [], mode: full ? "full" : "lite" };
     current = null;
     render();
@@ -435,6 +448,7 @@ export function createProfile(deps: ProfileDeps) {
     // point of it existing: a click or a search answers "what is this
     // country" without silently turning on fifteen arc layers.
     if (full) deps.showLayers(relationshipSources);
+    else if (wasFull) deps.restoreLayers();
     // The outline is its own fetch, independent of the graph: a slow or
     // failed graph load must never keep the country from being highlighted,
     // and vice versa. Drawn in both modes -- it is a highlight, not a
