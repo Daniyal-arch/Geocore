@@ -31,6 +31,8 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"geocore/internal/feed"
 	"geocore/internal/store"
@@ -393,6 +395,34 @@ func Sources() []string {
 }
 
 // Build assembles the profile for one country from the store's routes.
+// Build's own scan is the expensive part: every one of the ~15 relationship
+// sources is walked in full (st.Routes(s.Source), every route) regardless of
+// which country was asked for, because nothing indexes routes by country —
+// a request for a small, rarely-touched country pays the same scan cost as
+// one for China. For a hub country whose result set is itself thousands of
+// edges (China lends to nearly everyone in china_projects), that scan plus
+// renormalising and sorting that many edges measured 350-500ms locally —
+// clearly perceptible as lag in a click-driven demo, since every click did
+// this from scratch. A short TTL cache turns every click on a country
+// already seen recently (extremely likely in a demo, or just normal
+// back-and-forth browsing) into a map lookup instead of a full rebuild,
+// without touching the scan itself.
+const buildCacheTTL = 45 * time.Second
+
+type buildCacheEntry struct {
+	profile *Profile
+	at      time.Time
+}
+
+var (
+	buildCacheMu sync.Mutex
+	buildCache   = map[string]buildCacheEntry{}
+)
+
+func buildCacheKey(iso3 string, opt Options) string {
+	return iso3 + "|" + strings.Join(opt.Exclude, ",") + "|" + strings.Join(opt.Close, ",")
+}
+
 func Build(st *store.Store, countries *feed.CountryTable, iso3 string, opt Options) (*Profile, error) {
 	c, ok := countries.ByISO3(iso3)
 	if !ok {
@@ -400,6 +430,36 @@ func Build(st *store.Store, countries *feed.CountryTable, iso3 string, opt Optio
 			return nil, fmt.Errorf("unknown country %q", iso3)
 		}
 	}
+	// Keyed on the RESOLVED iso3, not the raw input: "Germany", "DE" and
+	// "DEU" all resolved above to the same country and must share one
+	// cache entry, or the cache would never hit for anything but the exact
+	// spelling first requested.
+	key := buildCacheKey(c.ISO3, opt)
+	buildCacheMu.Lock()
+	if e, ok := buildCache[key]; ok && time.Since(e.at) < buildCacheTTL {
+		buildCacheMu.Unlock()
+		return e.profile, nil
+	}
+	buildCacheMu.Unlock()
+
+	p, err := buildProfile(st, countries, c, opt)
+	if err != nil {
+		return nil, err
+	}
+	buildCacheMu.Lock()
+	buildCache[key] = buildCacheEntry{profile: p, at: time.Now()}
+	// Crude eviction rather than per-entry LRU: this cache holds a handful
+	// of countries actually clicked in one sitting, never the full ~190 —
+	// 500 is already generous headroom before it is worth the bookkeeping
+	// a real LRU costs.
+	if len(buildCache) > 500 {
+		buildCache = map[string]buildCacheEntry{key: buildCache[key]}
+	}
+	buildCacheMu.Unlock()
+	return p, nil
+}
+
+func buildProfile(st *store.Store, countries *feed.CountryTable, c feed.Country, opt Options) (*Profile, error) {
 	excluded := map[string]bool{}
 	for _, e := range opt.Exclude {
 		if x, ok := countries.Resolve(e); ok {

@@ -1470,7 +1470,7 @@ scene.onSelect((hit, _x, _y, ground) => {
     const iso3 = ground ? countryAt(countryIndex, ground.lon, ground.lat) : null;
     if (iso3) {
       workspace?.navigate("explore");
-      profile?.open(iso3, GRAPH_SOURCES, relationsOn, false);
+      profile?.open(iso3, GRAPH_SOURCES, relationsOn, false, countryByISO3.get(iso3));
       return;
     }
     clearSelection();
@@ -1604,7 +1604,7 @@ function go(i: number) {
   if (!h) return;
   workspace?.navigate("explore");
   if (h.kind === "country") {
-    profile?.open(h.iso3, GRAPH_SOURCES, relationsOn);
+    profile?.open(h.iso3, GRAPH_SOURCES, relationsOn, true, countryByISO3.get(h.iso3));
   } else if (h.kind === "mark") {
     scene.flyTo({ lat: h.lat, lon: h.lon });
   } else {
@@ -2147,7 +2147,7 @@ void listCountries()
         // A shared link always means the full profile -- someone sent this
         // specifically to show the arcs and the what-if, regardless of
         // whatever the Connections toggle happens to default to locally.
-        profile?.open(iso3, GRAPH_SOURCES, true);
+        profile?.open(iso3, GRAPH_SOURCES, true, true, countryByISO3.get(iso3));
         // Exclusions from a shared link are re-applied once the first load has drawn.
         if (exclude.length) {
           setTimeout(() => {

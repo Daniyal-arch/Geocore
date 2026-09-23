@@ -45,6 +45,17 @@ export interface ProfileState {
   exclude: string[];
   close: string[];
   /**
+   * The caller's already-loaded basic record (name, capital, region,
+   * income — from /countries, fetched once at startup), shown immediately
+   * on open rather than waiting on /graph/{iso3}. That request rebuilds a
+   * country's whole relationship profile from scratch server-side and,
+   * for a heavily-connected country, measurably so — a demo clicking
+   * between countries felt laggy because every card sat on "Loading…"
+   * for however long that took. Undefined only for a profile opened
+   * before the country table itself has loaded.
+   */
+  country?: Country;
+  /**
    * "lite" shows the country card only — capital, region, income, a
    * relationship count once loaded — with no arcs drawn and no layer set
    * replaced. "full" is the original behaviour: arcs on the map, per-layer
@@ -349,7 +360,7 @@ export function createProfile(deps: ProfileDeps) {
    */
   function renderLite() {
     if (!state) return;
-    const c = current?.country;
+    const c = current?.country ?? state.country;
     const stats = current
       ? `<p class="pf-stat">${current.edges} relationship${current.edges === 1 ? "" : "s"} tracked across ${current.layers.length} categor${current.layers.length === 1 ? "y" : "ies"}.</p>`
       : `<p class="pf-stat">Loading…</p>`;
@@ -377,7 +388,13 @@ export function createProfile(deps: ProfileDeps) {
       return;
     }
     if (!current) {
-      deps.inspect(`<div class="pf"><div class="pf-head"><span class="eyebrow">COUNTRY PROFILE</span><h2>${esc(state.iso3)}</h2><p>Loading relationships…</p></div></div>`);
+      const c = state.country;
+      deps.inspect(`<div class="pf"><div class="pf-head">
+        <span class="eyebrow">COUNTRY PROFILE</span>
+        <h2>${esc(c?.name ?? state.iso3)} <small>${esc(c?.iso3 ?? state.iso3)}</small></h2>
+        ${c ? `<p>${esc([c.capital, c.region, c.income].filter(Boolean).join(" · "))}</p>` : ""}
+        <p>Loading relationships…</p>
+      </div></div>`);
       return;
     }
     const c: Country = current.country;
@@ -431,7 +448,7 @@ export function createProfile(deps: ProfileDeps) {
     }
   }
 
-  function open(iso3: string, relationshipSources: string[], full: boolean, fly: boolean) {
+  function open(iso3: string, relationshipSources: string[], full: boolean, fly: boolean, country?: Country) {
     const code = iso3.toUpperCase();
     if (state?.iso3 === code) return;
     // A full profile isolated the view to its relationship sources; going
@@ -441,7 +458,7 @@ export function createProfile(deps: ProfileDeps) {
     // state.visible with nothing left narrowing them to anyone in
     // particular -- every edge on those sources, for every country.
     const wasFull = state?.mode === "full";
-    state = { iso3: code, exclude: [], close: [], mode: full ? "full" : "lite" };
+    state = { iso3: code, exclude: [], close: [], mode: full ? "full" : "lite", country };
     current = null;
     render();
     // Lite mode never touches the visible layer set -- that is the whole
@@ -460,9 +477,23 @@ export function createProfile(deps: ProfileDeps) {
     // looking at the right place, or the user would not have been able to
     // click it -- flying anyway is the opposite of "instant". Search still
     // flies, since the camera could be looking anywhere.
-    void load().then(() => {
-      if (fly && current && current.country.lat) deps.focus(current.country.lat, current.country.lon, 9_000_000);
-    });
+    //
+    // Flies from the ALREADY-KNOWN record, not current.country, when the
+    // caller has one: waiting on /graph/{iso3} before the camera even
+    // starts moving was the other half of "search feels laggy" -- that
+    // fetch is the slow part (up to ~500ms for a heavily-connected
+    // country), and lat/lon do not depend on it, they were in /countries
+    // at startup. A partner-button click inside a profile has no such
+    // record handy (an edge names a partner, not its coordinates), so
+    // that path still waits on the fetch, exactly as before.
+    if (fly && country?.lat) {
+      deps.focus(country.lat, country.lon, 9_000_000);
+      void load();
+    } else {
+      void load().then(() => {
+        if (fly && current && current.country.lat) deps.focus(current.country.lat, current.country.lon, 9_000_000);
+      });
+    }
   }
 
   /** Switch the currently open profile from lite to full, without a refetch. */
@@ -528,9 +559,9 @@ export function createProfile(deps: ProfileDeps) {
   let deps_sources: string[] = [];
 
   return {
-    open(iso3: string, relationshipSources: string[], full: boolean, fly = true) {
+    open(iso3: string, relationshipSources: string[], full: boolean, fly = true, country?: Country) {
       deps_sources = relationshipSources;
-      open(iso3, relationshipSources, full, fly);
+      open(iso3, relationshipSources, full, fly, country);
     },
     close,
     active: () => state?.iso3 ?? null,
