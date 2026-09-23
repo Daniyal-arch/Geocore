@@ -269,8 +269,12 @@ body[data-page=explore] .map-subtitle { display: inline; }
  * only while the arc card is actually showing, with no JS class-toggling
  * needed; hide the arc card and #inspector silently reclaims the width.
  */
-/* Deliberately under half of #inspector's own 260px -- a small card, not
- * a second profile panel. */
+/* Deliberately under half of #inspector's own 340px collapsed -- a small
+ * card, not a second profile panel. Never resizes #inspector and is left
+ * out of observeMapViewport's own reserved-space math (viewport.ts) on
+ * purpose: it is a light overlay, not a panel the globe needs to refit
+ * itself around -- that refit was landing as an unrequested zoom-out on
+ * the very first arc click of a session (see viewport.ts's comment). */
 #arc-card { position: absolute; top: 118px; bottom: auto; right: 16px; width: 120px; z-index: 15; border: 1px solid #36485f; border-radius: 9px; background: #14202ff7; box-shadow: 0 16px 50px #0005; overflow: hidden; padding: 10px; cursor: pointer; transition: width .12s ease; }
 #arc-card.is-expanded { width: 200px; max-height: calc(100vh - 160px); overflow-y: auto; cursor: default; }
 .arc-more { margin-top: 6px; text-align: center; font-size: 9px; color: var(--muted); cursor: pointer; }
@@ -290,9 +294,7 @@ body[data-page=explore] .map-subtitle { display: inline; }
 .arc-stat { text-align: center; padding: 8px 4px; border-radius: 7px; background: #ffffff08; }
 .arc-stat b { display: block; font-size: 15px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; line-height: 1.25; word-break: break-word; }
 .arc-stat small { display: block; margin-top: 3px; font-size: 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; line-height: 1.3; }
-body[data-page=explore] #arc-card { top: 17px; bottom: auto; right: calc(20px + 260px + 12px); background: #101a27de; border-color: #344151; }
-body[data-page=explore] #arc-card:not([hidden]) ~ #inspector,
-body[data-page=explore] #arc-card:not([hidden]) ~ #desk { width: 260px; }
+body[data-page=explore] #arc-card { top: 17px; bottom: auto; right: calc(20px + 340px + 12px); background: #101a27de; border-color: #344151; }
 @media (max-width: 1100px) {
   body[data-page=explore] #arc-card { display: none; }
 }
