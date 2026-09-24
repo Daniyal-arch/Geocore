@@ -459,6 +459,12 @@ func Build(st *store.Store, countries *feed.CountryTable, iso3 string, opt Optio
 	return p, nil
 }
 
+// The biggest response payload any current consumer needs: profile.ts's
+// panel shows 12 per side, its map filter keeps 30 per layer total. 50
+// per side is generous headroom above both without coming near the
+// thousands a hub country's own layer can otherwise hold.
+const maxEdgesPerSide = 50
+
 func buildProfile(st *store.Store, countries *feed.CountryTable, c feed.Country, opt Options) (*Profile, error) {
 	excluded := map[string]bool{}
 	for _, e := range opt.Exclude {
@@ -542,7 +548,25 @@ func buildProfile(st *store.Store, countries *feed.CountryTable, c feed.Country,
 		lp.CoveragePct = coverage(edgesForBand)
 		sortEdges(lp.Outbound)
 		sortEdges(lp.Inbound)
+		// The TRUE total, before this trims the response itself. Band and
+		// CoveragePct above are also already computed over the full set --
+		// all three stay honest even though what gets sent below does not
+		// hold every edge.
 		p.Edges += len(lp.Outbound) + len(lp.Inbound)
+		// What actually reached a browser was the real problem: China's own
+		// china_projects outbound alone runs into the thousands (it is the
+		// lender in nearly every one of them), and no consumer of this
+		// response ever uses more than the biggest 12-30 of any layer
+		// (profile.ts's panel and map caps) -- the rest was 4+ MB of JSON a
+		// browser parsed and then discarded. sortEdges just put the biggest
+		// first, so a slice keeps exactly the same top-N a client-side cap
+		// would have kept, done once here instead of after the wire.
+		if len(lp.Outbound) > maxEdgesPerSide {
+			lp.Outbound = lp.Outbound[:maxEdgesPerSide]
+		}
+		if len(lp.Inbound) > maxEdgesPerSide {
+			lp.Inbound = lp.Inbound[:maxEdgesPerSide]
+		}
 		p.Layers = append(p.Layers, lp)
 	}
 	for k := range excluded {
