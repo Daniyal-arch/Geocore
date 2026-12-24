@@ -14,16 +14,19 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"geocore/internal/feed"
 	"geocore/internal/httpapi"
+	"geocore/internal/metrics"
 	"geocore/internal/store"
 )
 
 func main() {
+	started := time.Now()
 	// Before anything reads a key. Real environment variables still win.
 	loadDotEnv(".env")
 
@@ -216,7 +219,10 @@ func main() {
 		}
 	}
 
-	poller := feed.NewPoller(reg, st, log)
+	m := metrics.New()
+	poller := feed.NewPoller(reg, st, log).
+		WithMaxInFlight(envInt("MAX_UPSTREAM_INFLIGHT", feed.DefaultMaxInFlight)).
+		WithObserver(m)
 
 	// --- shutdown plumbing ---------------------------------------------------
 	// GO CONCEPT: context cancellation
@@ -232,10 +238,15 @@ func main() {
 	srv := &http.Server{
 		Addr: addr,
 		Handler: httpapi.New(httpapi.Deps{
-			Store:     st,
-			Intervals: intervals,
-			BboxLive:  bboxLive,
-			Places:    feed.NewPlaceSearch(),
+			Store:             st,
+			Intervals:         intervals,
+			BboxLive:          bboxLive,
+			Places:            feed.NewPlaceSearch(),
+			Metrics:           m,
+			Registered:        len(reg.All()),
+			StartedAt:         started,
+			MaxStreams:        envInt("MAX_EVENT_STREAMS", 1000),
+			UpstreamPerMinute: envInt("UPSTREAM_PER_MINUTE", 30),
 		}),
 		// These timeouts are not optional in production. Without them a slow or
 		// malicious client can hold connections open until the server runs out.
@@ -271,6 +282,14 @@ func main() {
 		log.Error("forced shutdown", "err", err)
 	}
 	log.Info("stopped")
+}
+
+// envInt reads an integer environment variable with a fallback.
+func envInt(key string, def int) int {
+	if v, err := strconv.Atoi(os.Getenv(key)); err == nil {
+		return v
+	}
+	return def
 }
 
 // envOr reads an environment variable with a fallback.

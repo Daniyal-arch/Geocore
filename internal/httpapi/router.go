@@ -32,8 +32,11 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"golang.org/x/sync/singleflight"
+
 	"geocore/internal/feed"
 	"geocore/internal/graph"
+	"geocore/internal/metrics"
 	"geocore/internal/store"
 )
 
@@ -59,6 +62,10 @@ type FeedSummary struct {
 	// failure mode that hides. Published so a client can say so.
 	LastData   string `json:"last_data,omitempty" doc:"When this feed last returned any data"`
 	EmptyPolls int    `json:"empty_polls,omitempty" doc:"Consecutive polls that returned nothing"`
+	// Health is derived from the fields above and the cadence; see
+	// store.HealthOf for the rules.
+	Health  store.Health `json:"health" doc:"warming, ok, degraded, stale, quiet, down or on_demand" example:"ok"`
+	Version uint64       `json:"version" doc:"Current version of the points; equals the ETag number and the SSE event id"`
 }
 
 type listFeedsOutput struct {
@@ -179,6 +186,17 @@ type healthOutput struct {
 	}
 }
 
+type readyOutput struct {
+	Status int `json:"-"`
+	Body   struct {
+		Ready         bool                 `json:"ready"`
+		Polled        int                  `json:"polled" doc:"Sources that have finished at least one poll"`
+		Registered    int                  `json:"registered" doc:"Sources registered"`
+		UptimeSeconds int                  `json:"uptime_seconds"`
+		Health        map[store.Health]int `json:"health" doc:"Sources per health state"`
+	}
+}
+
 type bboxInput struct {
 	Source string  `path:"source"  doc:"Feed identifier"`
 	MinLon float64 `query:"min_lon" doc:"Western edge"  example:"-10"`
@@ -202,7 +220,26 @@ type Deps struct {
 	Places   *feed.PlaceSearch
 	// MaxStreams bounds concurrent /events streams (default 1000).
 	MaxStreams int
+
+	// Metrics, when set, instruments every route and serves /metrics.
+	Metrics *metrics.Metrics
+	// Registered is the number of registered sources (for /readyz).
+	Registered int
+	// StartedAt is when the process started (for /readyz).
+	StartedAt time.Time
+	// UpstreamPerMinute limits requests per client IP to the endpoints that
+	// call upstream (/search, live bbox). Default 30, burst 10.
+	UpstreamPerMinute int
+	// LiveTTL is how long a live bbox answer is reused (default 30 s).
+	LiveTTL time.Duration
 }
+
+// readiness: ready once half the sources have reported, or after warm-up
+// regardless, so one dead upstream can never keep a replica out of rotation.
+const (
+	readyFraction  = 0.5
+	readyWarmupMax = 3 * time.Minute
+)
 
 // New builds the API, with docs at /docs.
 func New(d Deps) http.Handler {
@@ -215,6 +252,9 @@ func New(d Deps) http.Handler {
 
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
+	if d.Metrics != nil {
+		r.Use(d.Metrics.Middleware)
+	}
 	r.Use(middleware.Recoverer) // a panic becomes a 500, not a dead process
 	r.Use(cors)
 
@@ -224,6 +264,28 @@ func New(d Deps) http.Handler {
 	r.Method(http.MethodGet, "/events", events)
 
 	cache := newEncodeCache()
+	limiter := newIPLimiter(d.UpstreamPerMinute, 10)
+	liveTTL := d.LiveTTL
+	if liveTTL <= 0 {
+		liveTTL = 30 * time.Second
+	}
+	live := newLiveCache(liveTTL)
+	var searches singleflight.Group
+	started := d.StartedAt
+	if started.IsZero() {
+		started = time.Now()
+	}
+
+	if d.Metrics != nil {
+		r.Method(http.MethodGet, "/metrics", d.Metrics.Handler())
+		d.Metrics.WatchStore(s, intervals)
+		d.Metrics.GaugeFunc("event_streams", "Open /events streams.",
+			func() float64 { return float64(events.Clients()) })
+		d.Metrics.CounterFunc("encode_cache_hits_total", "Responses served from an already-encoded body.",
+			func() float64 { h, _ := cache.stats(); return float64(h) })
+		d.Metrics.CounterFunc("encode_cache_misses_total", "Bodies encoded (once per version).",
+			func() float64 { _, m := cache.stats(); return float64(m) })
+	}
 
 	var api huma.API
 	r.Group(func(g chi.Router) {
@@ -277,6 +339,48 @@ func New(d Deps) http.Handler {
 		return out, nil
 	})
 
+	// -- readiness -----------------------------------------------------------
+	huma.Register(api, huma.Operation{
+		OperationID: "ready",
+		Method:      http.MethodGet,
+		Path:        "/readyz",
+		Summary:     "Readiness check",
+		Description: "200 once enough sources have reported to serve a useful " +
+			"globe (half of them, or after a three-minute warm-up whatever " +
+			"happened), 503 before. A load balancer routes to a replica only " +
+			"when it is ready; /health says only that the process is alive.",
+		Tags: []string{"System"},
+	}, func(ctx context.Context, _ *struct{}) (*readyOutput, error) {
+		now := time.Now()
+		out := &readyOutput{}
+		out.Body.Health = map[store.Health]int{}
+		for src, snap := range s.All() {
+			if !snap.UpdatedAt.IsZero() || snap.Err != "" {
+				out.Body.Polled++
+			}
+			out.Body.Health[store.HealthOf(snap, intervals[src], now)]++
+		}
+		snaps := s.All()
+		for src, iv := range intervals {
+			if _, ok := snaps[src]; !ok {
+				out.Body.Health[store.HealthOf(store.Snapshot{}, iv, now)]++
+			}
+		}
+		out.Body.Registered = d.Registered
+		if out.Body.Registered == 0 {
+			out.Body.Registered = len(intervals)
+		}
+		uptime := now.Sub(started)
+		out.Body.UptimeSeconds = int(uptime.Seconds())
+		out.Body.Ready = uptime >= readyWarmupMax ||
+			float64(out.Body.Polled) >= readyFraction*float64(out.Body.Registered)
+		out.Status = http.StatusOK
+		if !out.Body.Ready {
+			out.Status = http.StatusServiceUnavailable
+		}
+		return out, nil
+	})
+
 	// -- list feeds ----------------------------------------------------------
 	huma.Register(api, huma.Operation{
 		OperationID: "list-feeds",
@@ -299,6 +403,8 @@ func New(d Deps) http.Handler {
 				IntervalSeconds: int(intervals[snap.Source].Seconds()),
 				LastData:        nonZeroTime(snap.LastData),
 				EmptyPolls:      snap.EmptyPolls,
+				Health:          store.HealthOf(snap, intervals[snap.Source], time.Now()),
+				Version:         snap.Version,
 			})
 		}
 		out.Body.Total = len(out.Body.Feeds)
@@ -321,8 +427,9 @@ func New(d Deps) http.Handler {
 		Summary:     "Find a place by name",
 		Description: "Resolves a name to coordinates and a bounding box, for " +
 			"flying the camera somewhere. Backed by Nominatim, rate-limited " +
-			"and cached on disk.",
-		Tags: []string{"System"},
+			"and cached on disk. Limited per client IP (429 with Retry-After).",
+		Tags:        []string{"System"},
+		Middlewares: huma.Middlewares{limitMiddleware(api, limiter, nil)},
 	}, func(ctx context.Context, in *searchInput) (*searchOutput, error) {
 		out := &searchOutput{}
 		out.Body.Query = in.Q
@@ -332,9 +439,14 @@ func New(d Deps) http.Handler {
 		}
 		// A search waits behind the shared rate limit, so it needs longer than
 		// the router's own 15 s if several arrive together.
-		ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-		defer cancel()
-		found, err := places.Lookup(ctx, in.Q)
+		// Identical searches in flight share one lookup. Detached from this
+		// caller's cancellation, because other callers share the result.
+		v, err, _ := searches.Do(normaliseQuery(in.Q), func() (any, error) {
+			lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 12*time.Second)
+			defer cancel()
+			return places.Lookup(lctx, in.Q)
+		})
+		found, _ := v.([]feed.Place)
 		if err != nil {
 			// A gazetteer that is down is not a broken request. Answer with
 			// nothing and let the client say so.
@@ -631,8 +743,14 @@ func New(d Deps) http.Handler {
 		Path:        "/feeds/{source}/bbox",
 		Summary:     "Get one feed's points inside a bounding box",
 		Description: "Server-side filter so a client rendering one region does not " +
-			"download the globe. Filtering happens in memory; it costs microseconds.",
+			"download the globe. Filtering happens in memory; it costs microseconds. " +
+			"Live region sources (traffic) are asked upstream: those requests are " +
+			"coalesced, reused for a short TTL and limited per client IP.",
 		Tags: []string{"Feeds"},
+		Middlewares: huma.Middlewares{limitMiddleware(api, limiter, func(hctx huma.Context) bool {
+			_, isLive := bboxLive[hctx.Param("source")]
+			return isLive
+		})},
 	}, func(ctx context.Context, in *bboxInput) (*getFeedOutput, error) {
 		if in.MinLat >= in.MaxLat || in.MinLon >= in.MaxLon {
 			return nil, huma.Error422UnprocessableEntity(
@@ -642,8 +760,8 @@ func New(d Deps) http.Handler {
 		// A live region source is asked directly. It holds nothing in the store
 		// because there is nothing sensible to hold: the answer only exists once
 		// somebody names a place.
-		if live, ok := bboxLive[in.Source]; ok {
-			pts, err := live.FetchBbox(ctx, in.MinLon, in.MinLat, in.MaxLon, in.MaxLat)
+		if src, ok := bboxLive[in.Source]; ok {
+			pts, err := live.fetch(ctx, in.Source, src, in.MinLon, in.MinLat, in.MaxLon, in.MaxLat)
 			if err != nil {
 				return nil, huma.Error502BadGateway("upstream: " + err.Error())
 			}

@@ -41,10 +41,64 @@ type Poller struct {
 	registry *Registry
 	store    Store
 	log      *slog.Logger
+
+	// inflight bounds how many upstream requests run at once across ALL
+	// sources. The start-up stagger spreads the first polls; this bounds
+	// every poll after it too, so ~95 sources whose intervals happen to line
+	// up can never saturate the uplink and time each other out.
+	inflight chan struct{}
+	observer PollObserver
+	stagger  time.Duration // gap between first polls; initialStagger outside tests
 }
 
+// PollObserver receives the outcome of every poll (metrics, tests). It lives
+// here as an interface so this package never imports a metrics library.
+type PollObserver interface {
+	ObservePoll(source string, took time.Duration, points int, err error, throttled bool)
+	// InFlight reports a change in the number of upstream requests running.
+	InFlight(delta int)
+}
+
+// DefaultMaxInFlight is the upstream concurrency bound when none is set.
+const DefaultMaxInFlight = 16
+
 func NewPoller(r *Registry, s Store, log *slog.Logger) *Poller {
-	return &Poller{registry: r, store: s, log: log}
+	return &Poller{registry: r, store: s, log: log,
+		inflight: make(chan struct{}, DefaultMaxInFlight), stagger: initialStagger}
+}
+
+// WithMaxInFlight sets the upstream concurrency bound (n < 1 keeps the default).
+func (p *Poller) WithMaxInFlight(n int) *Poller {
+	if n >= 1 {
+		p.inflight = make(chan struct{}, n)
+	}
+	return p
+}
+
+// WithObserver attaches a PollObserver.
+func (p *Poller) WithObserver(o PollObserver) *Poller {
+	p.observer = o
+	return p
+}
+
+// acquire takes an upstream slot, or gives up when ctx ends.
+func (p *Poller) acquire(ctx context.Context) bool {
+	select {
+	case p.inflight <- struct{}{}:
+		if p.observer != nil {
+			p.observer.InFlight(1)
+		}
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (p *Poller) release() {
+	<-p.inflight
+	if p.observer != nil {
+		p.observer.InFlight(-1)
+	}
 }
 
 // Run starts one goroutine per source and blocks until ctx is cancelled.
@@ -107,7 +161,7 @@ func (p *Poller) runOne(ctx context.Context, src Source, index int) {
 	select {
 	case <-ctx.Done():
 		return
-	case <-time.After(time.Duration(index) * initialStagger):
+	case <-time.After(time.Duration(index) * p.stagger):
 	}
 
 	// A TIMER, NOT A TICKER, because the wait after a failure is not the wait
@@ -264,9 +318,15 @@ func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) (bo
 		// whatever was left of the first try's deadline, which after a timeout
 		// is nothing — the retry would fail instantly and look like a real
 		// upstream failure.
+		// The deadline starts once a slot is held, so time spent queueing for
+		// the uplink never counts against the upstream's own budget.
+		if !p.acquire(ctx) {
+			return false, 0
+		}
 		fetchCtx, cancel := context.WithTimeout(ctx, timeout)
 		points, err = src.Fetch(fetchCtx)
 		cancel() // called here, NOT deferred: a defer inside a loop leaks timers
+		p.release()
 
 		if err == nil {
 			break
@@ -294,10 +354,17 @@ func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) (bo
 		p.store.SetErr(src.Name(), err)
 
 		var t *Throttled
-		if errors.As(err, &t) {
+		throttled := errors.As(err, &t)
+		if p.observer != nil {
+			p.observer.ObservePoll(src.Name(), elapsed, 0, err, throttled)
+		}
+		if throttled {
 			return false, t.RetryAfter
 		}
 		return false, 0
+	}
+	if p.observer != nil {
+		p.observer.ObservePoll(src.Name(), elapsed, len(points), nil, false)
 	}
 
 	p.store.Set(src.Name(), points)
@@ -315,9 +382,13 @@ func (p *Poller) pollOnce(ctx context.Context, src Source, log *slog.Logger) (bo
 	// succeeded — a cable map with landing points and no routes is degraded; one
 	// with neither is broken.
 	if r, ok := src.(Router); ok {
+		if !p.acquire(ctx) {
+			return false, 0
+		}
 		routeCtx, cancel := context.WithTimeout(ctx, timeout)
 		routes, rerr := r.FetchRoutes(routeCtx)
 		cancel()
+		p.release()
 		if rerr != nil {
 			log.Warn("route fetch failed", "err", rerr)
 		} else {
