@@ -120,11 +120,11 @@ func (g *GDACS) Fetch(ctx context.Context) ([]Point, error) {
 			Label: name,
 			Time:  ts.UTC(),
 			Props: map[string]any{
-				"event_type":  eventTypeName[p.EventType],
-				"alert_level": p.AlertLevel, // Green | Orange | Red — drive colour from this
-				"severity":    p.Severity.Severity,
+				"event_type":    eventTypeName[p.EventType],
+				"alert_level":   p.AlertLevel, // Green | Orange | Red — drive colour from this
+				"severity":      p.Severity.Severity,
 				"severity_text": p.Severity.SeverityText,
-				"country":     p.Country,
+				"country":       p.Country,
 			},
 		})
 	}

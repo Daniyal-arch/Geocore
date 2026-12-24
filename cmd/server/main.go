@@ -38,6 +38,17 @@ import (
 )
 
 func main() {
+	// `server healthcheck [ready]` probes /health (or /readyz) and exits 0
+	// or 1. Images built on distroless have no curl, so the binary checks
+	// itself. Docker's HEALTHCHECK is a liveness probe: readiness belongs to
+	// the load balancer, which /readyz serves.
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		path := "/health"
+		if len(os.Args) > 2 && os.Args[2] == "ready" {
+			path = "/readyz"
+		}
+		os.Exit(healthcheck(envOr("ADDR", ":8080"), path))
+	}
 	started := time.Now()
 	// Before anything reads a key. Real environment variables still win.
 	loadDotEnv(".env")
@@ -241,6 +252,11 @@ func withWeb(api http.Handler, dir string) http.Handler {
 	files := http.FileServer(http.Dir(dir))
 	mux := http.NewServeMux()
 	mux.Handle("/api/", http.StripPrefix("/api", api))
+	// Probes and metrics stay at the root as well, so health checks and
+	// scrapers do not depend on whether a frontend is mounted.
+	for _, p := range []string{"/health", "/readyz", "/metrics"} {
+		mux.Handle(p, api)
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		// Hashed assets can be cached for a year; index.html must not be,
 		// or a deploy would leave browsers on the old asset names.
@@ -258,6 +274,27 @@ func withWeb(api http.Handler, dir string) http.Handler {
 		http.ServeFile(w, r, filepath.Join(dir, "index.html"))
 	})
 	return mux
+}
+
+// healthcheck returns 0 when the local endpoint answers 200.
+func healthcheck(addr, path string) int {
+	host, port, ok := strings.Cut(addr, ":")
+	if !ok {
+		return 1
+	}
+	if host == "" || host == "0.0.0.0" {
+		host = "127.0.0.1"
+	}
+	c := http.Client{Timeout: 3 * time.Second}
+	resp, err := c.Get("http://" + host + ":" + port + path)
+	if err != nil {
+		return 1
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
 }
 
 // envDuration reads a duration such as "15s" with a fallback.

@@ -42,15 +42,15 @@ type nwsResponse struct {
 			Coordinates any `json:"coordinates"`
 		} `json:"geometry"`
 		Properties struct {
-			Event       string `json:"event"`
-			Severity    string `json:"severity"`
-			Urgency     string `json:"urgency"`
-			Certainty   string `json:"certainty"`
-			Headline    string `json:"headline"`
-			AreaDesc    string `json:"areaDesc"`
-			Effective   string `json:"effective"`
-			Expires     string `json:"expires"`
-			SenderName  string `json:"senderName"`
+			Event      string `json:"event"`
+			Severity   string `json:"severity"`
+			Urgency    string `json:"urgency"`
+			Certainty  string `json:"certainty"`
+			Headline   string `json:"headline"`
+			AreaDesc   string `json:"areaDesc"`
+			Effective  string `json:"effective"`
+			Expires    string `json:"expires"`
+			SenderName string `json:"senderName"`
 		} `json:"properties"`
 	} `json:"features"`
 }

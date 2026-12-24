@@ -34,11 +34,13 @@ import (
 //     HTTP client can read a CSV link out of, and the AQUASTAT "main
 //     database" landing page under fao.org/aquastat links only to further
 //     navigation pages, not a file.
+//
 //  2. The bulk-download S3 host that foodsecurity.go depends on
 //     (bulks-faostat.fao.org, used there for the Food Security domain)
 //     answers 403 for every AQUASTAT-shaped object name tried
 //     ("Aquastat_E_All_Data_(Normalized).zip" and the upper-case variant).
 //     AQUASTAT is not a FAOSTAT domain and is not on that host.
+//
 //  3. The World Bank mirrors part of the AQUASTAT survey into WDI, under
 //     the ER.H2O.* codes. It does NOT carry the dependency ratio — WDI's
 //     indicator catalogue has no water-origin metric at all, only two age-
@@ -139,7 +141,7 @@ const (
 // as the layer does.
 var waterCompanions = []struct{ code, prop string }{
 	{"ER.H2O.INTR.PC", "internal_freshwater_pc_m3"}, // internal only — see the doc comment
-	{"ER.H2O.FWST.ZS", "water_stress_pct"},           // SDG 6.4.2, dependency-adjusted
+	{"ER.H2O.FWST.ZS", "water_stress_pct"},          // SDG 6.4.2, dependency-adjusted
 }
 
 // waterNote is carried on every point so the substitution is visible beside
@@ -224,14 +226,14 @@ func (w *WaterDependency) Fetch(ctx context.Context) ([]Point, error) {
 			continue
 		}
 		props := map[string]any{
-			"country":                            name,
-			"withdrawal_pct_internal_resources":  govRound(value),
-			"dependency_band":                    waterBand(value),
-			"year":                               year,
-			"series":                             r.Series,
-			"series_unit":                        "freshwater withdrawal, % of internal renewable resources (World Bank WDI ER.H2O.FWTL.ZS)",
-			"precision":                          "country",
-			"note":                               waterNote,
+			"country":                           name,
+			"withdrawal_pct_internal_resources": govRound(value),
+			"dependency_band":                   waterBand(value),
+			"year":                              year,
+			"series":                            r.Series,
+			"series_unit":                       "freshwater withdrawal, % of internal renewable resources (World Bank WDI ER.H2O.FWTL.ZS)",
+			"precision":                         "country",
+			"note":                              waterNote,
 		}
 		for _, c := range waterCompanions {
 			if v, y := latestOf(r.Companions[c.prop]); y != "" {

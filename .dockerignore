@@ -1,0 +1,8 @@
+.git
+.env
+*.exe
+cache/
+web/node_modules/
+web/dist/
+web/tests/
+memory/

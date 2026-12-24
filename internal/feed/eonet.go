@@ -95,8 +95,8 @@ func (e *EONET) Fetch(ctx context.Context) ([]Point, error) {
 		}
 
 		props := map[string]any{
-			"category":    category,
-			"track_len":   len(ev.Geometry),
+			"category":  category,
+			"track_len": len(ev.Geometry),
 		}
 		if g.MagnitudeUnit != "" {
 			props["magnitude"] = g.MagnitudeValue
@@ -120,8 +120,9 @@ func (e *EONET) Fetch(ctx context.Context) ([]Point, error) {
 //
 // Point:   [lon, lat]
 // Polygon: [[[lon,lat],[lon,lat],...]]  -> we take the first vertex, which is
-//          a deliberate simplification: good enough to place a marker, wrong if
-//          you need the real footprint. Revisit when polygons matter.
+//
+//	a deliberate simplification: good enough to place a marker, wrong if
+//	you need the real footprint. Revisit when polygons matter.
 func decodeEONETCoords(raw json.RawMessage, geomType string) (lat, lon float64, ok bool) {
 	if geomType == "Point" {
 		var pt []float64

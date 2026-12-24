@@ -44,17 +44,17 @@ type nhcResponse struct {
 		// ("32.5N") and "latitudeNumeric" as a signed float (32.5). Use the
 		// numeric pair — it removes a whole class of hemisphere-sign bugs.
 		// Found by inspecting the real payload rather than assuming.
-		LatNum         float64 `json:"latitudeNumeric"`
-		LonNum         float64 `json:"longitudeNumeric"`
-		IntensityKT    string  `json:"intensity"`
-		PressureMB     string  `json:"pressure"`
+		LatNum      float64 `json:"latitudeNumeric"`
+		LonNum      float64 `json:"longitudeNumeric"`
+		IntensityKT string  `json:"intensity"`
+		PressureMB  string  `json:"pressure"`
 		// These two are JSON NUMBERS, not strings — unlike intensity/pressure
 		// beside them. Mixed typing in one object is common and is why every
 		// feed here was verified against live output before being written.
-		MovementDir    int     `json:"movementDir"`
-		MovementSpeed  int     `json:"movementSpeed"`
-		LastUpdate     string `json:"lastUpdate"`
-		BinNumber      string `json:"binNumber"`
+		MovementDir   int    `json:"movementDir"`
+		MovementSpeed int    `json:"movementSpeed"`
+		LastUpdate    string `json:"lastUpdate"`
+		BinNumber     string `json:"binNumber"`
 	} `json:"activeStorms"`
 }
 

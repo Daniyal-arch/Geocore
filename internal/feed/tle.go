@@ -108,11 +108,12 @@ func fetchTLEPage(ctx context.Context, c *http.Client, url string) ([]tleElement
 //
 // Line 1:  19-32  epoch, YYDDD.dddddddd (2-digit year, day-of-year + fraction)
 // Line 2:  09-16  inclination         (degrees)
-//          18-25  right ascension     (degrees)
-//          27-33  eccentricity        (leading "0." is IMPLIED and omitted)
-//          35-42  argument of perigee (degrees)
-//          44-51  mean anomaly        (degrees)
-//          53-63  mean motion         (revolutions per day)
+//
+//	18-25  right ascension     (degrees)
+//	27-33  eccentricity        (leading "0." is IMPLIED and omitted)
+//	35-42  argument of perigee (degrees)
+//	44-51  mean anomaly        (degrees)
+//	53-63  mean motion         (revolutions per day)
 func parseTLE(name string, id int, l1, l2 string) (tleElement, bool) {
 	var e tleElement
 	if len(l1) < 33 || len(l2) < 63 {
