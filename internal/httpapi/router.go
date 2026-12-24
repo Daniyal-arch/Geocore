@@ -232,6 +232,9 @@ type Deps struct {
 	UpstreamPerMinute int
 	// LiveTTL is how long a live bbox answer is reused (default 30 s).
 	LiveTTL time.Duration
+	// ReadyCheck, when set, must also pass for /readyz to report ready
+	// (an API replica: its first sync from Redis has completed).
+	ReadyCheck func() bool
 }
 
 // readiness: ready once half the sources have reported, or after warm-up
@@ -374,6 +377,9 @@ func New(d Deps) http.Handler {
 		out.Body.UptimeSeconds = int(uptime.Seconds())
 		out.Body.Ready = uptime >= readyWarmupMax ||
 			float64(out.Body.Polled) >= readyFraction*float64(out.Body.Registered)
+		if d.ReadyCheck != nil && !d.ReadyCheck() {
+			out.Body.Ready = false
+		}
 		out.Status = http.StatusOK
 		if !out.Body.Ready {
 			out.Status = http.StatusServiceUnavailable

@@ -162,3 +162,45 @@ func TestConcurrentAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestReplicateAdoptsVersionsAndIgnoresOlder(t *testing.T) {
+	leader, replica := New(), New()
+	leader.SeedVersions(7 << 32) // epoch 7
+	leader.Set("ships", pts(2))
+	snap, _ := leader.Get("ships")
+
+	if !replica.Replicate(snap) {
+		t.Fatal("first copy must apply")
+	}
+	got, _ := replica.Get("ships")
+	if got.Version != snap.Version || got.UpdatedAt != snap.UpdatedAt || got.Count != 2 {
+		t.Fatalf("replica must adopt version and timestamps: %+v vs %+v", got, snap)
+	}
+	if replica.Replicate(snap) {
+		t.Fatal("a duplicate must be ignored")
+	}
+
+	// A late write from a deposed leader (older epoch) is rejected.
+	old := snap
+	old.Version = 6<<32 + 99
+	old.Count = 0
+	if replica.Replicate(old) {
+		t.Fatal("an older version must never move a replica backwards")
+	}
+
+	if !replica.ReplicateRoutes("cables", []feed.Route{{ID: "r"}}, snap.Version+1) ||
+		replica.ReplicateRoutes("cables", nil, snap.Version) {
+		t.Fatal("routes: newer applies, older is ignored")
+	}
+	if !replica.ReplicateElements("satellites", []byte(`[1]`), snap.Version+2) ||
+		replica.ReplicateElements("satellites", []byte(`[]`), snap.Version+2) {
+		t.Fatal("elements: newer applies, equal is ignored")
+	}
+
+	// A local write after adoption continues above the adopted versions.
+	replica.Set("local", pts(1))
+	v, _ := replica.Version("local", KindPoints)
+	if v <= snap.Version+2 {
+		t.Fatalf("local version %d must continue above adopted %d", v, snap.Version+2)
+	}
+}
