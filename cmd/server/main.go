@@ -252,9 +252,11 @@ func withWeb(api http.Handler, dir string) http.Handler {
 	files := http.FileServer(http.Dir(dir))
 	mux := http.NewServeMux()
 	mux.Handle("/api/", http.StripPrefix("/api", api))
-	// Probes and metrics stay at the root as well, so health checks and
-	// scrapers do not depend on whether a frontend is mounted.
-	for _, p := range []string{"/health", "/readyz", "/metrics"} {
+	// Probes, metrics and the API docs stay at the root as well, so health
+	// checks, scrapers and the docs page (which loads /openapi.* and
+	// /schemas/ by absolute path) work whether or not a frontend is mounted.
+	for _, p := range []string{"/health", "/readyz", "/metrics", "/docs",
+		"/openapi.json", "/openapi.yaml", "/openapi-3.0.json", "/openapi-3.0.yaml", "/schemas/"} {
 		mux.Handle(p, api)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

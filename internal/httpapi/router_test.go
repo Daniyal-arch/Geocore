@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"geocore/internal/feed"
+	"geocore/internal/metrics"
 	"geocore/internal/store"
 )
 
@@ -301,4 +302,26 @@ func TestEventsRejectsBeyondCapacity(t *testing.T) {
 func jsonNumber(v uint64) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// The server's WriteTimeout protects ordinary requests; a stream must outlive
+// it, also behind the metrics middleware that wraps the response writer.
+func TestEventStreamOutlivesWriteTimeout(t *testing.T) {
+	st := store.New()
+	h := New(Deps{Store: st, Metrics: metrics.New()})
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.WriteTimeout = 200 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+
+	r, closeFn := openStream(t, srv.URL+"/events", nil)
+	defer closeFn()
+	if ev := r.next(t); ev.name != "sync" {
+		t.Fatalf("first event %q", ev.name)
+	}
+	time.Sleep(500 * time.Millisecond) // well past the write deadline
+	st.Set("late", points(1))
+	if ev := r.next(t); ev.name != "change" || !strings.Contains(ev.data, `"late"`) {
+		t.Fatalf("stream died at the write deadline: %+v", ev)
+	}
 }
