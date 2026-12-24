@@ -97,6 +97,9 @@ its worst cell on Frankfurt airport, which was taxiing, not jamming.
 
 ## Architecture
 
+The full design (poller, store, disk cache, graph, API, frontend, trade-offs) is in
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
 ```
    ┌── poller goroutine (USGS, 5 min) ─────┐
    ├── poller goroutine (GDELT, 15 min) ───┤──▶  Store (RWMutex + map)  ──▶  HTTP handlers
