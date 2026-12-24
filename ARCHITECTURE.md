@@ -87,15 +87,15 @@ web/src/                    Cesium scene, symbols, panels, client-side orbit pro
 
 ```mermaid
 flowchart TB
-    main["cmd/server"] --> httpapi
-    main --> feed
-    main --> store
-    httpapi --> store
-    httpapi --> graph
-    httpapi --> feed
-    graph --> store
-    graph --> feed
-    store --> feed
+    MAIN["cmd/server"] --> HTTPAPI["internal/httpapi"]
+    MAIN --> FEED["internal/feed"]
+    MAIN --> STORE["internal/store"]
+    HTTPAPI --> STORE
+    HTTPAPI --> GRAPHPKG["internal/graph"]
+    HTTPAPI --> FEED
+    GRAPHPKG --> STORE
+    GRAPHPKG --> FEED
+    STORE --> FEED
 ```
 
 `feed` imports nothing from the project. The poller needs to write to a store, but `store`
