@@ -20,7 +20,9 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -69,6 +71,9 @@ type listFeedsOutput struct {
 type getFeedInput struct {
 	// `path:` binds the URL parameter. huma validates and documents it.
 	Source string `path:"source" doc:"Feed identifier from GET /feeds" example:"usgs_quakes"`
+	// Browsers send this on their own when a response carried an ETag and
+	// Cache-Control: no-cache.
+	IfNoneMatch string `header:"If-None-Match" doc:"ETag of the copy the client holds; 304 if it is current"`
 }
 
 type getFeedOutput struct {
@@ -83,11 +88,13 @@ type listOverlaysOutput struct {
 }
 
 type getElementsInput struct {
-	Source string `path:"source" doc:"Feed identifier. Only sources that publish a model have elements — currently satellites." example:"satellites"`
+	Source      string `path:"source" doc:"Feed identifier. Only sources that publish a model have elements — currently satellites." example:"satellites"`
+	IfNoneMatch string `header:"If-None-Match" doc:"ETag of the copy the client holds; 304 if it is current"`
 }
 
 type getRoutesInput struct {
-	Source string `path:"source" doc:"Feed identifier. Only feeds with line geometry have routes — currently submarine_cables." example:"submarine_cables"`
+	Source      string `path:"source" doc:"Feed identifier. Only feeds with line geometry have routes — currently submarine_cables." example:"submarine_cables"`
+	IfNoneMatch string `header:"If-None-Match" doc:"ETag of the copy the client holds; 304 if it is current"`
 }
 
 type getRoutesOutput struct {
@@ -99,7 +106,12 @@ type getRoutesOutput struct {
 }
 
 type getTrailsInput struct {
-	Source string `path:"source" doc:"Feed identifier. Only moving feeds have trails — currently adsb_military and satellites." example:"adsb_military"`
+	Source      string `path:"source" doc:"Feed identifier. Only moving feeds have trails — currently adsb_military and satellites." example:"adsb_military"`
+	IfNoneMatch string `header:"If-None-Match" doc:"ETag of the copy the client holds; 304 if it is current"`
+}
+
+type boundariesInput struct {
+	IfNoneMatch string `header:"If-None-Match" doc:"ETag of the copy the client holds; 304 if it is current"`
 }
 
 type getTrailsOutput struct {
@@ -177,32 +189,77 @@ type bboxInput struct {
 
 // ---------------------------------------------------------------------------
 
-// New builds the router with docs mounted at /docs.
-// intervals maps a source name to its poll cadence, so the API can tell clients
-// how often a feed is actually worth re-reading.
-// New builds the API.
-//
-// bboxLive holds sources that answer a REGION live rather than being filtered
-// from the store — traffic, currently. They are passed in rather than looked up
-// because the API layer deliberately knows nothing about the source registry.
-func New(s *store.Store, intervals map[string]time.Duration,
-	bboxLive map[string]feed.BboxFetcher, places *feed.PlaceSearch) http.Handler {
+// Deps is everything the API reads. Passed in, never looked up: the API
+// layer knows nothing about the source registry or how the store is filled.
+type Deps struct {
+	Store *store.Store
+	// Intervals maps a source to its poll cadence, so the API can tell
+	// clients how often a feed is worth re-reading.
+	Intervals map[string]time.Duration
+	// BboxLive holds sources that answer a REGION live rather than being
+	// filtered from the store (traffic, currently).
+	BboxLive map[string]feed.BboxFetcher
+	Places   *feed.PlaceSearch
+	// MaxStreams bounds concurrent /events streams (default 1000).
+	MaxStreams int
+}
+
+// New builds the API, with docs at /docs.
+func New(d Deps) http.Handler {
+	s := d.Store
+	intervals := d.Intervals
+	bboxLive := d.BboxLive
+	places := d.Places
+
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer) // a panic becomes a 500, not a dead process
-	r.Use(middleware.Timeout(15 * time.Second))
 	r.Use(cors)
 
-	cfg := huma.DefaultConfig("geocore", "0.1.0")
-	cfg.Info.Description = "Real-time geospatial feed service. Background pollers " +
-		"keep an in-memory store fresh; these endpoints read that store and never " +
-		"call upstream on your request."
-	// Stoplight Elements is huma's default docs UI, served at /docs.
-	cfg.DocsPath = "/docs"
+	// The change stream lives OUTSIDE the request timeout and the compressor:
+	// it is meant to stay open, and a compressor would buffer its events.
+	events := newEventsHandler(s, d.MaxStreams)
+	r.Method(http.MethodGet, "/events", events)
 
-	api := humachi.New(r, cfg)
+	cache := newEncodeCache()
+
+	var api huma.API
+	r.Group(func(g chi.Router) {
+		g.Use(middleware.Timeout(15 * time.Second))
+		// Compresses the typed JSON responses. Bodies that are already
+		// gzipped by the encode cache set Content-Encoding first, and the
+		// compressor leaves those alone.
+		g.Use(middleware.Compress(5, "application/json"))
+
+		cfg := huma.DefaultConfig("geocore", "0.2.0")
+		cfg.Info.Description = "Real-time geospatial feed service. Background pollers " +
+			"keep an in-memory store fresh; these endpoints read that store and never " +
+			"call upstream on your request (except /search and live bbox sources). " +
+			"Feed bodies carry an ETag and answer If-None-Match with 304. " +
+			"GET /events is a Server-Sent Events stream of changes: one `sync` event " +
+			"with the current version of every part, then a `change` event " +
+			"{source, kind, version, count} whenever a part changes."
+		// Stoplight Elements is huma's default docs UI, served at /docs.
+		cfg.DocsPath = "/docs"
+		api = humachi.New(g, cfg)
+	})
+
+	// jsonDoc documents a hand-written (cached) response in the OpenAPI
+	// schema, so moving a handler to the encode cache keeps its docs.
+	jsonDoc := func(desc, name string, body any) map[string]*huma.Response {
+		// Named explicitly: several bodies are anonymous structs, and the
+		// registry would otherwise give them all the same name.
+		schema := api.OpenAPI().Components.Schemas.Schema(reflect.TypeOf(body), true, name)
+		return map[string]*huma.Response{
+			"200": {Description: desc, Content: map[string]*huma.MediaType{
+				"application/json": {Schema: schema},
+			}},
+			"304": {Description: "The copy named in If-None-Match is current"},
+			"404": {Description: "Unknown feed"},
+		}
+	}
 
 	// -- health --------------------------------------------------------------
 	huma.Register(api, huma.Operation{
@@ -332,11 +389,25 @@ func New(s *store.Store, intervals map[string]time.Duration,
 			"every loaded country in one response — a political basemap layer, " +
 			"and enough to resolve a map click to a country client-side " +
 			"without a request per click.",
-		Tags: []string{"Graph"},
-	}, func(ctx context.Context, _ *struct{}) (*allBoundariesOutput, error) {
-		out := &allBoundariesOutput{}
-		out.Body.Countries = feed.SharedBoundaries(nil).All()
-		return out, nil
+		Tags:      []string{"Graph"},
+		Responses: jsonDoc("Every loaded country outline", "CountryBoundaries", allBoundariesOutput{}.Body),
+	}, func(ctx context.Context, in *boundariesInput) (*huma.StreamResponse, error) {
+		// The table loads once, in the background. Its size is its version:
+		// it changes exactly once, from partial to complete.
+		all := feed.SharedBoundaries(nil).All()
+		version := uint64(len(all))
+		if nm := notModified(in.IfNoneMatch, "boundaries", version); nm != nil {
+			return nm, nil
+		}
+		e, err := cache.get("boundaries", version, func() (any, uint64, error) {
+			out := allBoundariesOutput{}
+			out.Body.Countries = all
+			return out.Body, version, nil
+		})
+		if err != nil {
+			return nil, huma.Error500InternalServerError("encode: " + err.Error())
+		}
+		return encodedResponse(e), nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -413,18 +484,25 @@ func New(s *store.Store, intervals map[string]time.Duration,
 			"locally at any rate it likes. Fetching positions instead means " +
 			"3.2 MB every ten seconds, because everything has moved. Feeds with " +
 			"no model return 404.",
-		Tags: []string{"Feeds"},
+		Tags:      []string{"Feeds"},
+		Responses: jsonDoc("The published model (shape depends on the feed)", "FeedElements", json.RawMessage{}),
 	}, func(ctx context.Context, in *getElementsInput) (*huma.StreamResponse, error) {
-		raw := s.Elements(in.Source)
-		if len(raw) == 0 {
+		key := "elements:" + in.Source
+		version, ok := s.Version(in.Source, store.KindElements)
+		if !ok {
 			return nil, huma.Error404NotFound("no model published for feed: " + in.Source)
 		}
-		return &huma.StreamResponse{
-			Body: func(hctx huma.Context) {
-				hctx.SetHeader("Content-Type", "application/json")
-				_, _ = hctx.BodyWriter().Write(raw)
-			},
-		}, nil
+		if nm := notModified(in.IfNoneMatch, key, version); nm != nil {
+			return nm, nil
+		}
+		e, err := cache.get(key, version, func() (any, uint64, error) {
+			v, _ := s.Version(in.Source, store.KindElements)
+			return s.Elements(in.Source), v, nil
+		})
+		if err != nil {
+			return nil, huma.Error500InternalServerError("encode: " + err.Error())
+		}
+		return encodedResponse(e), nil
 	})
 
 	// -- routes --------------------------------------------------------------
@@ -439,17 +517,34 @@ func New(s *store.Store, intervals map[string]time.Duration,
 			"path: a cable crossing the antimeridian arrives pre-split, and " +
 			"joining the pieces would draw a line back across the planet. " +
 			"Feeds with no line geometry return an empty list.",
-		Tags: []string{"Feeds"},
-	}, func(ctx context.Context, in *getRoutesInput) (*getRoutesOutput, error) {
-		if _, ok := s.Get(in.Source); !ok {
+		Tags:      []string{"Feeds"},
+		Responses: jsonDoc("Line geometry", "FeedRoutes", getRoutesOutput{}.Body),
+	}, func(ctx context.Context, in *getRoutesInput) (*huma.StreamResponse, error) {
+		if _, ok := s.Version(in.Source, store.KindPoints); !ok {
 			return nil, huma.Error404NotFound("unknown feed: " + in.Source)
 		}
-		routes := s.Routes(in.Source)
-		out := &getRoutesOutput{}
-		out.Body.Source = in.Source
-		out.Body.Routes = routes
-		out.Body.Count = len(routes)
-		return out, nil
+		// A feed without line geometry has version 0: an empty list that is
+		// encoded once and then answered with 304.
+		key := "routes:" + in.Source
+		version, _ := s.Version(in.Source, store.KindRoutes)
+		if nm := notModified(in.IfNoneMatch, key, version); nm != nil {
+			return nm, nil
+		}
+		e, err := cache.get(key, version, func() (any, uint64, error) {
+			v, _ := s.Version(in.Source, store.KindRoutes)
+			out := getRoutesOutput{}
+			out.Body.Source = in.Source
+			out.Body.Routes = s.Routes(in.Source)
+			if out.Body.Routes == nil {
+				out.Body.Routes = []feed.Route{}
+			}
+			out.Body.Count = len(out.Body.Routes)
+			return out.Body, v, nil
+		})
+		if err != nil {
+			return nil, huma.Error500InternalServerError("encode: " + err.Error())
+		}
+		return encodedResponse(e), nil
 	})
 
 	// -- trails --------------------------------------------------------------
@@ -463,17 +558,34 @@ func New(s *store.Store, intervals map[string]time.Duration,
 			"object, 600 objects per feed, dropped after 15 minutes of silence. " +
 			"Nothing is persisted — a restart clears all history. Feeds whose " +
 			"objects do not move (earthquakes, launch pads) return an empty list.",
-		Tags: []string{"Feeds"},
-	}, func(ctx context.Context, in *getTrailsInput) (*getTrailsOutput, error) {
-		if _, ok := s.Get(in.Source); !ok {
+		Tags:      []string{"Feeds"},
+		Responses: jsonDoc("Recent paths", "FeedTrails", getTrailsOutput{}.Body),
+	}, func(ctx context.Context, in *getTrailsInput) (*huma.StreamResponse, error) {
+		// Trails change only when the points do (they are appended in Set),
+		// so they share the points version.
+		version, ok := s.Version(in.Source, store.KindPoints)
+		if !ok {
 			return nil, huma.Error404NotFound("unknown feed: " + in.Source)
 		}
-		trails := s.Trails(in.Source)
-		out := &getTrailsOutput{}
-		out.Body.Source = in.Source
-		out.Body.Trails = trails
-		out.Body.Count = len(trails)
-		return out, nil
+		key := "trails:" + in.Source
+		if nm := notModified(in.IfNoneMatch, key, version); nm != nil {
+			return nm, nil
+		}
+		e, err := cache.get(key, version, func() (any, uint64, error) {
+			v, _ := s.Version(in.Source, store.KindPoints)
+			out := getTrailsOutput{}
+			out.Body.Source = in.Source
+			out.Body.Trails = s.Trails(in.Source)
+			if out.Body.Trails == nil {
+				out.Body.Trails = []store.Trail{}
+			}
+			out.Body.Count = len(out.Body.Trails)
+			return out.Body, v, nil
+		})
+		if err != nil {
+			return nil, huma.Error500InternalServerError("encode: " + err.Error())
+		}
+		return encodedResponse(e), nil
 	})
 
 	// -- one feed ------------------------------------------------------------
@@ -483,15 +595,33 @@ func New(s *store.Store, intervals map[string]time.Duration,
 		Path:        "/feeds/{source}",
 		Summary:     "Get one feed's points",
 		Description: "Latest snapshot. If `error` is set the points may be stale — " +
-			"a failed poll keeps the last good data rather than blanking the map.",
-		Tags: []string{"Feeds"},
-	}, func(ctx context.Context, in *getFeedInput) (*getFeedOutput, error) {
-		snap, ok := s.Get(in.Source)
+			"a failed poll keeps the last good data rather than blanking the map. " +
+			"Encoded once per version; send If-None-Match to get 304 when unchanged.",
+		Tags:      []string{"Feeds"},
+		Responses: jsonDoc("Latest snapshot", "Snapshot", store.Snapshot{}),
+	}, func(ctx context.Context, in *getFeedInput) (*huma.StreamResponse, error) {
+		// The version answers the cheap question first: is the client's copy
+		// current? Only on a miss are points read and encoded, once per version.
+		version, ok := s.Version(in.Source, store.KindPoints)
 		if !ok {
 			// huma turns this into a documented 404 with a proper problem body.
 			return nil, huma.Error404NotFound("unknown feed: " + in.Source)
 		}
-		return &getFeedOutput{Body: snap}, nil
+		key := "points:" + in.Source
+		if nm := notModified(in.IfNoneMatch, key, version); nm != nil {
+			return nm, nil
+		}
+		e, err := cache.get(key, version, func() (any, uint64, error) {
+			snap, _ := s.Get(in.Source)
+			if snap.Points == nil {
+				snap.Points = []feed.Point{}
+			}
+			return snap, snap.Version, nil
+		})
+		if err != nil {
+			return nil, huma.Error500InternalServerError("encode: " + err.Error())
+		}
+		return encodedResponse(e), nil
 	})
 
 	// -- bbox filter ---------------------------------------------------------
@@ -542,6 +672,7 @@ func New(s *store.Store, intervals map[string]time.Duration,
 		return &getFeedOutput{Body: snap}, nil
 	})
 
+	_ = events // exposed for metrics in a later step
 	return r
 }
 

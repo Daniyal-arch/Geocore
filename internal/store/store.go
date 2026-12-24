@@ -13,6 +13,7 @@ package store
 import (
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"geocore/internal/feed"
@@ -44,6 +45,11 @@ type Snapshot struct {
 	// is reported rather than judged here.
 	LastData   time.Time `json:"last_data,omitempty"`
 	EmptyPolls int       `json:"empty_polls,omitempty"`
+
+	// Version increases on every change to this snapshot (new points or a new
+	// error). It comes from one store-wide sequence, so it is unique across
+	// sources and doubles as the SSE event id and the HTTP ETag.
+	Version uint64 `json:"version"`
 }
 
 // Store is a concurrent-safe map of source name -> snapshot.
@@ -72,16 +78,41 @@ type Store struct {
 	// currently orbital elements. Stored opaquely: the store has no business
 	// knowing what a satellite is.
 	elements map[string]json.RawMessage
+
+	// Versions of the non-point parts, from the same sequence as
+	// Snapshot.Version.
+	routesVer map[string]uint64
+	elemVer   map[string]uint64
+
+	// seq is the store-wide version sequence. Atomic so a version can be
+	// taken without widening any critical section.
+	seq atomic.Uint64
+
+	// changes announces every mutation.
+	//
+	// PUBLISHED WHILE THE STORE LOCK IS HELD, so subscribers see changes in
+	// exactly version order. Publishing after Unlock lets two writers take
+	// versions 5 and 6 and announce them as 6, 5. Holding the lock costs
+	// nothing measurable: Publish only does non-blocking channel sends, and
+	// the broker never calls back into the store, so the lock order is always
+	// store, then broker, and cannot deadlock.
+	changes *Broker
 }
 
 func New() *Store {
 	return &Store{
-		data:     make(map[string]Snapshot),
-		trails:   make(map[string]trailsFor),
-		routes:   make(map[string][]feed.Route),
-		elements: make(map[string]json.RawMessage),
+		data:      make(map[string]Snapshot),
+		trails:    make(map[string]trailsFor),
+		routes:    make(map[string][]feed.Route),
+		elements:  make(map[string]json.RawMessage),
+		routesVer: make(map[string]uint64),
+		elemVer:   make(map[string]uint64),
+		changes:   NewBroker(),
 	}
 }
+
+// Changes returns the broker that announces every mutation.
+func (s *Store) Changes() *Broker { return s.changes }
 
 // Set replaces a feed's snapshot after a successful poll.
 func (s *Store) Set(source string, points []feed.Point) {
@@ -91,18 +122,17 @@ func (s *Store) Set(source string, points []feed.Point) {
 	// bearing, not stylistic.
 	s.AppendTrails(source, points)
 
-	s.mu.Lock()         // exclusive: no readers, no other writers
-	defer s.mu.Unlock() // always release, even if something panics below
-
 	now := time.Now().UTC()
-	prev := s.data[source]
 
+	s.mu.Lock() // exclusive: no readers, no other writers
+	prev := s.data[source]
 	snap := Snapshot{
 		Source:    source,
 		Points:    points,
 		Count:     len(points),
 		UpdatedAt: now,
 		LastData:  prev.LastData,
+		Version:   s.seq.Add(1),
 	}
 	if len(points) > 0 {
 		snap.LastData = now
@@ -111,6 +141,11 @@ func (s *Store) Set(source string, points []feed.Point) {
 		snap.EmptyPolls = prev.EmptyPolls + 1
 	}
 	s.data[source] = snap
+	s.changes.Publish(Change{
+		Source: source, Kind: KindPoints, Version: snap.Version,
+		Count: snap.Count, At: now,
+	})
+	s.mu.Unlock()
 }
 
 // SetErr records a failed poll WITHOUT discarding the last good data.
@@ -119,12 +154,56 @@ func (s *Store) Set(source string, points []feed.Point) {
 // empty: the user sees the points and a note that the last refresh failed.
 func (s *Store) SetErr(source string, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	snap := s.data[source] // zero Snapshot if absent — maps return zero, never panic
 	snap.Source = source
 	snap.Err = err.Error()
+	snap.Version = s.seq.Add(1) // the body changed: the error is part of it
 	s.data[source] = snap
+	s.changes.Publish(Change{
+		Source: source, Kind: KindPoints, Version: snap.Version,
+		Count: snap.Count, Err: snap.Err, At: time.Now().UTC(),
+	})
+	s.mu.Unlock()
+}
+
+// Version reports the current version of one part of a source, and whether
+// that part exists. It is the cheap question an HTTP handler asks before
+// deciding whether a client's cached copy is still good: no points are copied.
+func (s *Store) Version(source string, kind Kind) (uint64, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	switch kind {
+	case KindRoutes:
+		v, ok := s.routesVer[source]
+		return v, ok
+	case KindElements:
+		v, ok := s.elemVer[source]
+		return v, ok
+	default:
+		snap, ok := s.data[source]
+		return snap.Version, ok
+	}
+}
+
+// Versions lists the current version of every part of every source, as
+// changes. A subscriber that reconnects compares these with what it holds and
+// refetches only what differs: synchronisation by state, not by replaying a
+// log, so there is no log to keep and nothing to miss.
+func (s *Store) Versions() []Change {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Change, 0, len(s.data)+len(s.routesVer)+len(s.elemVer))
+	for src, snap := range s.data {
+		out = append(out, Change{Source: src, Kind: KindPoints, Version: snap.Version,
+			Count: snap.Count, Err: snap.Err, At: snap.UpdatedAt})
+	}
+	for src, v := range s.routesVer {
+		out = append(out, Change{Source: src, Kind: KindRoutes, Version: v, Count: len(s.routes[src])})
+	}
+	for src, v := range s.elemVer {
+		out = append(out, Change{Source: src, Kind: KindElements, Version: v})
+	}
+	return out
 }
 
 // Get returns one snapshot and whether it exists.
@@ -160,8 +239,12 @@ func (s *Store) All() map[string]Snapshot {
 // SetRoutes replaces the line geometry for a source.
 func (s *Store) SetRoutes(source string, routes []feed.Route) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.routes[source] = routes
+	v := s.seq.Add(1)
+	s.routesVer[source] = v
+	s.changes.Publish(Change{Source: source, Kind: KindRoutes, Version: v,
+		Count: len(routes), At: time.Now().UTC()})
+	s.mu.Unlock()
 }
 
 // Routes returns the line geometry for a source, or nil if it has none.
@@ -177,8 +260,12 @@ func (s *Store) Routes(source string) []feed.Route {
 // SetElements replaces a source's published model.
 func (s *Store) SetElements(source string, raw json.RawMessage) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.elements[source] = raw
+	v := s.seq.Add(1)
+	s.elemVer[source] = v
+	s.changes.Publish(Change{Source: source, Kind: KindElements, Version: v,
+		At: time.Now().UTC()})
+	s.mu.Unlock()
 }
 
 // Elements returns a source's published model, or nil.

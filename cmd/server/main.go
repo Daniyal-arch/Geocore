@@ -230,8 +230,13 @@ func main() {
 	go poller.Run(ctx)
 
 	srv := &http.Server{
-		Addr:    addr,
-		Handler: httpapi.New(st, intervals, bboxLive, feed.NewPlaceSearch()),
+		Addr: addr,
+		Handler: httpapi.New(httpapi.Deps{
+			Store:     st,
+			Intervals: intervals,
+			BboxLive:  bboxLive,
+			Places:    feed.NewPlaceSearch(),
+		}),
 		// These timeouts are not optional in production. Without them a slow or
 		// malicious client can hold connections open until the server runs out.
 		ReadHeaderTimeout: 10 * time.Second,

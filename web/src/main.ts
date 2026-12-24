@@ -27,6 +27,8 @@ import {
   type Route,
   type Overlay,
   type FeedStatus,
+  subscribeChanges,
+  type StoreChange,
 } from "./api";
 import {
   SYMBOLS,
@@ -107,6 +109,63 @@ const seen = new Set<string>();
  */
 const lastPulled = new Map<string, number>();
 
+/**
+ * PUSH, WHEN THE SERVER CAN.
+ *
+ * With the /events stream open, the server says which sources changed, so a
+ * source is pulled because it MOVED, not because its interval elapsed. The
+ * interval logic below stays as the fallback for when the stream is down.
+ * A slow safety pull still runs, so a missed event can never pin a layer.
+ */
+let pushLive = false;
+/** Sources the stream reported as changed and not yet pulled. */
+const changed = new Set<string>();
+/** The last version of each source's points this client has pulled. */
+const pulledVersion = new Map<string, number>();
+/** The newest version the stream announced for each source's points. */
+const announcedVersion = new Map<string, number>();
+const PUSH_SAFETY_MS = 10 * 60 * 1000;
+let pushTimer: number | undefined;
+
+function scheduleRefresh(): void {
+  // Coalesce bursts: several pollers often finish within the same second.
+  if (pushTimer !== undefined) return;
+  pushTimer = window.setTimeout(() => {
+    pushTimer = undefined;
+    void refresh();
+  }, 400);
+}
+
+function noteChange(c: StoreChange): void {
+  if (c.kind === "elements") {
+    // Gauges and orbits have their own loaders; clearing their stamps makes
+    // the next cycle fetch them.
+    if (c.source === "satellites") state.orbitsAt = 0;
+    else state.gaugesAt.delete(c.source);
+    return;
+  }
+  if (c.kind === "points") announcedVersion.set(c.source, c.version);
+  // Routes ride on the points cadence (see routeWanted), so a routes change
+  // marks the source changed too.
+  if (pulledVersion.get(c.source) !== c.version || c.kind === "routes") changed.add(c.source);
+}
+
+function startPush(): void {
+  subscribeChanges({
+    onSync: (list) => {
+      for (const c of list) noteChange(c);
+      scheduleRefresh();
+    },
+    onChange: (c) => {
+      noteChange(c);
+      if (state.visible.has(c.source) || c.kind === "elements") scheduleRefresh();
+    },
+    onStatus: (open) => {
+      pushLive = open;
+    },
+  });
+}
+
 function dueSources(): string[] {
   const now = Date.now();
   return state.sources.filter((src) => {
@@ -129,6 +188,9 @@ function dueSources(): string[] {
      */
     const have = state.data.get(src)?.length ?? 0;
     if (have === 0 && (state.feeds.get(src)?.count ?? 0) > 0) return true;
+    if (pushLive) {
+      return changed.has(src) || now - (lastPulled.get(src) ?? 0) >= PUSH_SAFETY_MS;
+    }
     const secs = state.feeds.get(src)?.interval_seconds ?? 0;
     // Floor at the refresh tick — a feed faster than our own loop is simply
     // pulled every loop.
@@ -1949,6 +2011,9 @@ async function refreshData() {
     for (const [src, points] of pts) {
       state.data.set(src, points);
       lastPulled.set(src, now);
+      changed.delete(src);
+      const v = announcedVersion.get(src);
+      if (v !== undefined) pulledVersion.set(src, v);
     }
     state.trails = trails;
 
@@ -2193,5 +2258,9 @@ void getAllBoundaries()
   if (bad.length) setStatus(`blank icons: ${bad.join(", ")}`, "err");
 
   await refresh();
+  // The stream marks sources as changed; the loop below still runs to keep
+  // the feed list and trails current, and takes over pulling if the stream
+  // is down.
+  startPush();
   setInterval(() => refresh(), REFRESH_MS);
 })();

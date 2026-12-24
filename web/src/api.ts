@@ -193,6 +193,56 @@ export interface Gauge {
   time: string;
 }
 
+/** One store change, as announced on /events. Carries a version, never data. */
+export interface StoreChange {
+  source: string;
+  kind: "points" | "routes" | "elements";
+  version: number;
+  count: number;
+  error?: string;
+  at: string;
+}
+
+/**
+ * Subscribe to the server's change stream (Server-Sent Events).
+ *
+ * The server sends one `sync` event with the current version of every part,
+ * then a `change` event whenever a part moves. EventSource reconnects on its
+ * own and sends Last-Event-ID, and the next `sync` brings the client up to
+ * date, so there is no resume logic here. A `resync` event means the server
+ * dropped this client for falling behind; the reconnect handles it.
+ *
+ * Returns a function that closes the stream.
+ */
+export function subscribeChanges(h: {
+  onSync: (changes: StoreChange[]) => void;
+  onChange: (change: StoreChange) => void;
+  onStatus: (open: boolean) => void;
+}): () => void {
+  if (typeof EventSource === "undefined") {
+    h.onStatus(false);
+    return () => {};
+  }
+  const es = new EventSource(`${BASE}/events`);
+  es.addEventListener("sync", (e) => {
+    try {
+      h.onSync((JSON.parse((e as MessageEvent).data).changes ?? []) as StoreChange[]);
+    } catch (err) {
+      console.warn("[events] bad sync event", err);
+    }
+  });
+  es.addEventListener("change", (e) => {
+    try {
+      h.onChange(JSON.parse((e as MessageEvent).data) as StoreChange);
+    } catch (err) {
+      console.warn("[events] bad change event", err);
+    }
+  });
+  es.onopen = () => h.onStatus(true);
+  es.onerror = () => h.onStatus(false); // EventSource retries by itself
+  return () => es.close();
+}
+
 export const getElements = <T>(source: string) =>
   get<T>(`/feeds/${encodeURIComponent(source)}/elements`);
 
