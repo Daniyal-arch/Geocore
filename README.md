@@ -11,14 +11,14 @@ Built for decisions, not decoration: every layer is a signal someone acts on, ev
 mark states how precisely it is placed, and anything with a time series shows it.
 
 ```
-Go 1.22+  ·  CesiumJS  ·  Vite/TypeScript  ·  83 sources  ·  ~150,000 live points  ·  no database
+Go 1.23+  ·  CesiumJS  ·  Vite/TypeScript  ·  ~95 sources  ·  ~150,000 live points  ·  SSE  ·  no database
 ```
 
 ---
 
 ## Run it
 
-Needs Go 1.22 or newer and Node 18 or newer.
+Needs Go 1.23 or newer and Node 18 or newer.
 
 ```bash
 cp .env.example .env         # add keys as you obtain them; a missing key just removes its layer
@@ -36,7 +36,22 @@ curl localhost:8080/feeds                          # every source, count, cadenc
 curl localhost:8080/feeds/usgs_quakes
 curl localhost:8080/feeds/markets/elements         # a strip's gauges
 curl 'localhost:8080/feeds/emissions/bbox?min_lon=-10&min_lat=35&max_lon=30&max_lat=60'
+curl -N localhost:8080/events                      # live change stream (Server-Sent Events)
+curl localhost:8080/readyz                         # readiness; /metrics for Prometheus
 ```
+
+### Scaled out
+
+The same binary runs as one leader-elected poller and any number of API replicas, with Redis
+between them (`ROLE=poller`, `ROLE=api`). To run the whole topology on one machine (Redis, two
+pollers, two API replicas, nginx):
+
+```bash
+docker compose -f deploy/docker-compose.yml up --build    # globe on :8080
+```
+
+Kill the leading poller and the standby takes over within the lease TTL while the API replicas
+keep serving. See [ARCHITECTURE.md](ARCHITECTURE.md) sections 2 and 10.
 
 ---
 
@@ -97,8 +112,10 @@ its worst cell on Frankfurt airport, which was taxiing, not jamming.
 
 ## Architecture
 
-The full design (poller, store, disk cache, graph, API, frontend, trade-offs) is in
-[ARCHITECTURE.md](ARCHITECTURE.md).
+The full design is in [ARCHITECTURE.md](ARCHITECTURE.md): the poller and store, versioned
+snapshots with ETags, the SSE change stream, upstream protection, scale-out with a Redis
+lease and epoch fencing, operations and trade-offs. Individual decisions are recorded in
+[docs/adr/](docs/adr/).
 
 ```
    ┌── poller goroutine (USGS, 5 min) ─────┐
@@ -136,8 +153,10 @@ internal/feed/
   gauges.go               values with no place
   <source>.go             one file per upstream, ~36 of them
   data/                   embedded static data (World Port Index, public domain)
-internal/store            in-memory snapshots
-internal/httpapi          chi + huma routes
+internal/store            versioned in-memory snapshots, change broker, health, replication
+internal/httpapi          chi + huma routes, encode cache (ETag/304), SSE stream, rate limits
+internal/metrics          Prometheus metrics
+internal/replica          Redis lease, epochs, publisher and follower (scaled-out roles)
 web/src/
   main.ts                 panel, groups, strips, tooltip, refresh loop
   scene.ts                Cesium: billboards, points, polylines, orbits, occlusion
